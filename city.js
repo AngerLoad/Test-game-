@@ -83,6 +83,23 @@ const r2 = () => (seed2 = (seed2 * 16807) % 2147483647) / 2147483647;
 const b2 = (a, b) => a + r2() * (b - a);
 const windows = [];
 
+/* ---------- city plan ---------- */
+const END = -140;                       /* far end of the main street */
+const LZ = -156;                        /* lighthouse centre */
+const CROSS = [3, 8, 13];               /* building slots left empty to make cross streets */
+const CROSS_Z = CROSS.map(i => -i * 8 - 1);
+const inGap = z => CROSS_Z.some(c => Math.abs(z - c) < 5);
+const WALK = [                          /* [minX, maxX, minZ, maxZ] */
+  [-4.6, 4.6, END - 2, 2],                                   /* main street */
+  [-17.4, -12.6, LZ, 2], [12.6, 17.4, LZ, 2],                /* back streets */
+  ...CROSS_Z.map(z => [-17.4, 17.4, z - 3.8, z + 3.8]),      /* cross streets */
+  [-17.4, 17.4, LZ - 14, END - .4]                           /* lighthouse plaza */
+];
+const solids = [];                      /* things inside the walkable area that block */
+const solid = (x, z, w, d) => { const q = { x, z, w: w / 2 + .3, d: d / 2 + .3, on: true }; solids.push(q); return q; };
+const free = (x, z) => WALK.some(([a, b, c, d]) => x >= a && x <= b && z >= c && z <= d) &&
+  !solids.some(q => q.on && Math.abs(x - q.x) < q.w && Math.abs(z - q.z) < q.d);
+
 /* ---------- 2. PBR textures (albedo, normal, roughness), generated in code ---------- */
 function canvas(w, h, draw) {
   const c = document.createElement('canvas');
@@ -238,8 +255,7 @@ const glow = new T.MeshBasicMaterial();               /* lit windows: per-instan
 const hdr = (hex, k) => new T.Color(hex).multiplyScalar(k);
 const lights = [[0xffb45e, 2.6], [0xffd9a0, 1.9], [0x6fd8ff, 1.7], [0xff6fae, 1.6]];
 
-function facade(s, z, depth, h) {
-  const face = s * 6;                                  /* plane that looks onto the street */
+function facade(s, z, depth, h, face = s * 6) {       /* face: plane that looks onto a street */
   for (let y = 4.2; y < h - .9; y += 2.2) {
     const cols = Math.floor(depth / 1.55);
     for (let c = 0; c < cols; c++) {
@@ -264,7 +280,8 @@ function facade(s, z, depth, h) {
   block(rust, face - s * .05, 1.15, z + depth * .3, .1, 2.3, 1.2);
 }
 
-for (const s of [-1, 1]) for (let i = 0; i < 12; i++) {
+for (const s of [-1, 1]) for (let i = 0; i < 18; i++) {
+  if (CROSS.includes(i)) continue;
   const z = -i * 8 - 1, h = between(9, 18), depth = 7.3, m = walls[(rnd() * 3) | 0];
   block(m, s * 9, h / 2, z, 6, h, depth);
   block(stone, s * 9, h + .12, z, 6.5, .3, depth + .35);              /* cornice */
@@ -272,6 +289,11 @@ for (const s of [-1, 1]) for (let i = 0; i < 12; i++) {
   block(stone, s * 5.92, h / 2, z + depth / 2 - .15, .28, h, .3);     /* pilaster */
   tube(rust, s * 5.82, h / 2, z - depth / 2 + .25, .08, h);           /* drain pipe */
   facade(s, z, depth, h);
+  facade(-s, z, depth, h, s * 12);                                    /* windows onto the back street */
+  const h2 = between(8, 16), m2 = walls[(rnd() * 3) | 0];             /* outer row */
+  block(m2, s * 21, h2 / 2, z, 6, h2, depth);
+  block(stone, s * 21, h2 + .12, z, 6.5, .3, depth + .35);
+  facade(s, z, depth, h2, s * 18);
   if (i % 3 === 1) {                                                   /* balcony */
     block(iron, s * 5.5, 5.05, z, 1, .12, 3.4);
     for (let k = -1.6; k <= 1.65; k += .32) block(iron, s * 5.05, 5.55, z + k, .04, .9, .04);
@@ -280,24 +302,30 @@ for (const s of [-1, 1]) for (let i = 0; i < 12; i++) {
   tube(iron, s * between(7, 10), h + 1.1, z + between(-2, 2), .8, 1.5); /* water tank */
   tube(iron, s * 7.2, h + 1.6, z - 2, .04, 3);                          /* aerial */
 }
+/* close off the outer row behind the cross streets and around the plaza */
+for (const s of [-1, 1]) {
+  for (const z of CROSS_Z) block(walls[1], s * 21, 5, z, 6, 10, 8.7);
+  for (let z = END - 8; z > LZ - 20; z -= 8) { const h = between(8, 14); block(walls[(rnd() * 3) | 0], s * 21, h / 2, z, 6, h, 8); facade(s, z, 7.3, h, s * 18); }
+}
+for (let x = -16; x <= 16; x += 8) block(walls[(rnd() * 3) | 0], x, 4, LZ - 18, 8, 8, 6);
 /* distant skyline */
 for (let i = 0; i < (low ? 110 : 240); i++) {
-  const s = rnd() < .5 ? -1 : 1, x = s * between(15, 55), z = between(-150, 15), h = between(10, 42), w = between(3, 8);
+  const s = rnd() < .5 ? -1 : 1, x = s * between(30, 68), z = between(-220, 15), h = between(10, 42), w = between(3, 8);
   block(walls[1], x, h / 2, z, w, h, w);
   for (let k = 0; k < 9; k++) if (rnd() < .6)
     block(glow, x - s * (w / 2 + .03), between(3, h - 1), z + between(-.4, .4) * w, .05, .5, .35, 0, hdr(lights[(rnd() * 3) | 0][0], 1.4).multiplyScalar(r2() < .08 ? .5 : .015));
 }
 /* kerbs, bins, crates, litter, overhead cables */
 for (const s of [-1, 1]) {
-  block(stone, s * 5.35, .09, -44, 1.3, .18, 96);
-  for (let i = 0; i < 22; i++) {
-    const z = between(-88, -3), x = s * between(5.1, 5.6);
+  block(stone, s * 5.35, .09, -68, 1.3, .18, 144);
+  for (let i = 0; i < 34; i++) {
+    const z = between(-138, -3), x = s * between(5.1, 5.6);
     if (rnd() < .5) { tube(rust, x, .65, z, .3, .95); tube(iron, x, 1.16, z, .33, .07); }
     else block(rnd() < .5 ? rust : iron, x, .48, z, .6, .6, .6, between(0, 1.5));
   }
 }
-for (let i = 0; i < 160; i++) block(stone, between(-4.8, 4.8), .03, between(-90, 0), between(.04, .18), .03, between(.04, .22), between(0, 3));
-for (let z = -9; z > -90; z -= 9) for (let k = -6; k < 6; k++) {
+for (let i = 0; i < 260; i++) block(stone, between(-4.8, 4.8), .03, between(END, 0), between(.04, .18), .03, between(.04, .22), between(0, 3));
+for (let z = -9; z > END; z -= 9) for (let k = -6; k < 6; k++) {
   const sag = x => 7.6 + x * x * .028;
   const m = new T.Matrix4(), a = new T.Vector3(k, sag(k), z), b = new T.Vector3(k + 1, sag(k + 1), z);
   dummy.position.copy(a).add(b).multiplyScalar(.5);
@@ -311,8 +339,13 @@ for (let z = -9; z > -90; z -= 9) for (let k = -6; k < 6; k++) {
 /* ---------- street lamps ---------- */
 const bulb = new T.MeshBasicMaterial({ color: hdr(0xffc27a, 5) }), ball = new T.SphereGeometry(.17, 14, 10);
 const lampPos = [], lamps = [];
-for (let i = 0; i < 7; i++) {
-  const s = i % 2 ? 1 : -1, z = -i * 11 - 7, x = s * 4.6;
+const posts = [
+  ...Array.from({ length: 8 }, (_, i) => [(i % 2 ? 1 : -1) * 4.6, -i * 18 - 7, i % 2 ? 1 : -1]),
+  [-16.8, -96, -1], [16.8, -48, 1], [-8, END - 6, -1], [8, END - 6, 1]
+];
+for (let i = 0; i < posts.length; i++) {
+  const [x, z, s] = posts[i];
+  solid(x, z, .2, .2);
   tube(iron, x, 2.2, z, .09, 4.4);
   tube(iron, x, 4.58, z, .26, .24);
   const b = new T.Mesh(ball, bulb.clone()); b.position.set(x, 4.3, z); S.add(b);
@@ -344,7 +377,7 @@ function sign(text, color, x, y, z, vertical) {
 sign('HOTEL', 0xff4038, 5.1, 6.2, -30, true);
 sign('BAR', 0x2fe6ff, -5.1, 5, -17, true);
 sign('RADIO', 0xff3fa8, -5.1, 6, -52, true);
-sign('CLOCKS', 0xffb52e, 5.1, 4.8, -63, true);
+sign('CLOCKS', 0xffb52e, 5.1, 4.8, -56, true);
 sign('NOODLES', 0x46ffa0, -5.85, 3.55, -35, false).rotation.y = Math.PI / 2;
 sign('3000 M', 0x2fe6ff, 5.85, 3.55, -12, false).rotation.y = -Math.PI / 2;
 const red = new T.PointLight(0xff2a1c, 1.1, 13, 2); red.position.set(4.4, 5, -30); S.add(red);
@@ -392,36 +425,57 @@ car('police', -3.5, -56, Math.PI - .2);
 
 const towerMat = pbr(concrete, 0x9fb0b4, 1, 0, { fog: false }), capMat = pbr(metal, 0x4a555a, .8, .7, { fog: false });
 /* the tower starts above an open ground floor, so there is a real room to walk into */
-cyl(2, 3.15, 17.8, towerMat, 0, 13.1, -96);
-for (const a of [-1, 1]) {
-  box(1.9, 4.2, .5, towerMat, a * 2.15, 2.1, -92);          /* front wall beside the doorway */
-  box(.5, 4.2, 6.5, towerMat, a * 3.1, 2.1, -95);           /* side walls */
-  box(.14, 3.2, .1, new T.MeshBasicMaterial({ color: hdr(0xc0261c, 1.6) }), a * 1.3, 1.6, -91.7);
-}
-box(2.4, 1, .5, towerMat, 0, 3.7, -92);                     /* above the door */
-box(6.7, 4.2, .5, towerMat, 0, 2.1, -98.2);                 /* back wall */
-box(6.7, .4, 6.9, capMat, 0, 4.35, -95);                    /* ceiling */
-box(5.7, .06, 6.2, capMat, 0, .03, -95.1);                  /* dry floor */
-box(2.6, .12, .1, new T.MeshBasicMaterial({ color: hdr(0xc0261c, 1.6) }), 0, 3.3, -91.7);
-const doors = [-1, 1].map(a => box(1.2, 3.2, .18, capMat, a * .6, 1.6, -92));
+cyl(2, 3.15, 17.8, towerMat, 0, 13.1, LZ);
+/* a square room with a doorway in each of its four walls */
+const red_ = new T.MeshBasicMaterial({ color: hdr(0xc0261c, 1.6) }), wood_ = new T.MeshStandardMaterial({ color: 0x6b4a2c, roughness: 1 });
+/* side = outward direction [x, z] of each wall */
+const entrances = [[0, 1], [-1, 0], [1, 0], [0, -1]].map(([ox, oz]) => {
+  const along = ox ? [0, 1] : [1, 0];
+  const at = (off, out) => [along[0] * off + ox * out, LZ + along[1] * off + oz * out];
+  const part = (w, h, t, m, off, out, y) => { const [x, z] = at(off, out); return box(ox ? t : w, h, ox ? w : t, m, x, y, z); };
+  for (const a of [-1, 1]) {
+    part(2.15, 4.2, .5, towerMat, a * 2.275, 3.1, 2.1);
+    const [x, z] = at(a * 2.275, 3.1); solid(x, z, ox ? .5 : 2.15, ox ? 2.15 : .5);
+    part(.14, 3.2, .1, red_, a * 1.3, 3.4, 1.6);
+  }
+  part(2.4, 1, .5, towerMat, 0, 3.1, 3.7);
+  part(2.6, .12, .1, red_, 0, 3.4, 3.3);
+  const [x, z] = at(0, 3.1);
+  return { at, part, ox, oz, x, z, open: 0, unlocked: false, lock: solid(x, z, ox ? .5 : 2.4, ox ? 2.4 : .5), leaves: [] };
+});
+const [front, west, east, north] = entrances;
+for (const e of [front, west, north]) e.leaves = [-1, 1].map(a => e.part(1.2, 3.2, .18, capMat, a * .6, 3.1, 1.6));
+const boards = [.5, 1.25, 2, 2.75].map((y, i) => { const m = east.part(2.4, .6, .14, wood_, 0, 3.1, y); m.rotation.x = (i % 2 ? 1 : -1) * .07; return m; });
+/* shots hit the whole doorway, so gaps between fallen boards cannot swallow them */
+const boardTarget = east.part(2.4, 3.2, .05, new T.MeshBasicMaterial({ visible: false }), 0, 3.1, 1.6);
+box(6.7, .4, 6.7, capMat, 0, 4.35, LZ);                     /* ceiling */
+box(5.7, .06, 5.7, capMat, 0, .03, LZ);                     /* dry floor */
 const liftGlow = new T.MeshBasicMaterial({ color: hdr(0xffc27a, 1.4) });
-box(1.8, .04, .12, liftGlow, 0, .08, -94.6); box(1.8, .04, .12, liftGlow, 0, .08, -96.4);
-box(.12, .04, 1.8, liftGlow, -.9, .08, -95.5); box(.12, .04, 1.8, liftGlow, .9, .08, -95.5);
-box(1.4, 2.6, .08, liftGlow, 0, 1.6, -97.9);
-const liftLight = new T.PointLight(0xffc27a, 1.8, 9, 2); liftLight.position.set(0, 3.4, -95.5); S.add(liftLight);
+box(1.8, .04, .12, liftGlow, 0, .08, LZ + .9); box(1.8, .04, .12, liftGlow, 0, .08, LZ - .9);
+box(.12, .04, 1.8, liftGlow, -.9, .08, LZ); box(.12, .04, 1.8, liftGlow, .9, .08, LZ);
+const liftLight = new T.PointLight(0xffc27a, 1.8, 9, 2); liftLight.position.set(0, 3.4, LZ); S.add(liftLight);
 const fade = document.createElement('div');
 fade.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:2';
 root.append(fade);
-let doorOpen = 0, ride = 0;
-cyl(2.6, 2.6, .5, capMat, 0, 22, -96);
-cyl(1.3, 1.3, 2, new T.MeshBasicMaterial({ color: hdr(0xdff6ff, 3), fog: false }), 0, 23.3, -96);
-cyl(0, 1.8, 1.6, capMat, 0, 25.1, -96);
+let ride = 0, boardHits = 0;
+cyl(2.6, 2.6, .5, capMat, 0, 22, LZ);
+cyl(1.3, 1.3, 2, new T.MeshBasicMaterial({ color: hdr(0xdff6ff, 3), fog: false }), 0, 23.3, LZ);
+cyl(0, 1.8, 1.6, capMat, 0, 25.1, LZ);
+
+/* the keeper's key (west back street) and the generator switch (east back street) */
+const keyItem = new T.Group(), brass = new T.MeshStandardMaterial({ color: 0xffd060, emissive: 0xa06a10, emissiveIntensity: 1.6 });
+keyItem.add(new T.Mesh(new T.TorusGeometry(.14, .04, 8, 20), brass));
+box(.07, .36, .05, brass, 0, -.3, 0, keyItem); box(.14, .06, .05, brass, .08, -.45, 0, keyItem);
+keyItem.position.set(-15, 1.2, -112); S.add(keyItem);
+box(.8, 1.4, 1.2, capMat, 16.9, .7, -88); solid(16.9, -88, .8, 1.2);
+const lever = box(.1, .7, .1, red_, 16.4, 1.4, -88); lever.rotation.z = .7;
+let hasKey = false, powered = false;
 
 S.add(new T.HemisphereLight(0x7d857a, 0x0c0806, .16));
 const moon = new T.DirectionalLight(0x9aa590, .22); moon.position.set(-4, 14, 8); S.add(moon);
 
 /* ---------- 3. planar reflections: mirror under wet, puddled asphalt ---------- */
-const floorGeo = new T.PlaneGeometry(40, 150);
+const floorGeo = new T.PlaneGeometry(60, 210);
 const res = low ? 512 : 1024;
 const mirror = new T.Reflector(floorGeo, {
   textureWidth: res, textureHeight: res, clipBias: .003,
@@ -442,7 +496,7 @@ const mirror = new T.Reflector(floorGeo, {
 });
 mirror.getRenderTarget().texture.type = T.HalfFloatType; /* keep bright lights bright in reflections */
 mirror.rotation.x = -Math.PI / 2;
-mirror.position.z = -55;
+mirror.position.z = -85;
 S.add(mirror);
 const puddle = fbm(256, 5, 4);
 const wetMask = texture(paint(256, (x, y, i) => {
@@ -450,21 +504,21 @@ const wetMask = texture(paint(256, (x, y, i) => {
   const v = (.96 - .84 * t) * 255;             /* dry 96% opaque, puddle 12% */
   return [v, v, v];
 }));
-wetMask.repeat.set(2, 7);
-for (const t of [asphalt.map, asphalt.normalMap, asphalt.roughnessMap]) t.repeat.set(10, 38);
+wetMask.repeat.set(3, 10);
+for (const t of [asphalt.map, asphalt.normalMap, asphalt.roughnessMap]) t.repeat.set(15, 53);
 const road = new T.Mesh(floorGeo, pbr(asphalt, 0x6a6e74, .9, .1, { alphaMap: wetMask, transparent: true, normalScale: new T.Vector2(.45, .45) }));
 road.rotation.x = -Math.PI / 2;
-road.position.set(0, .012, -55);
+road.position.set(0, .012, -85);
 S.add(road);
 /* In three r128 alphaMap shares the main UVs, so give it its own repeat in the shader */
 road.material.onBeforeCompile = sh => {
   sh.fragmentShader = sh.fragmentShader.replace('#include <alphamap_fragment>',
-    'diffuseColor.a *= texture2D( alphaMap, vUv * vec2(.2, .1842) ).g;');
+    'diffuseColor.a *= texture2D( alphaMap, vUv * vec2(.2, .1887) ).g;');
 };
 
 /* ---------- notes, ghosts, gun, rain ---------- */
-const notes = [[-3, -18, '“Adrian, don’t look at the clocks.”'], [3, -40, '“Every clock here keeps a different year.”'],
-  [-2, -62, '“The lift under the lighthouse goes down to us.”']].map(([x, z, s]) => {
+const notes = [[-3, -18, '“Adrian, don’t look at the clocks.”'], [15, -73, '“Every clock here keeps a different year.”'],
+  [-2, -126, '“The lift under the lighthouse goes down to us.”']].map(([x, z, s]) => {
   const m = box(.4, .55, .04, new T.MeshStandardMaterial({ color: 0xfff0c0, emissive: 0xffc040, emissiveIntensity: 1.8 }), x, 1.1, z);
   return { m, s };
 });
@@ -491,7 +545,10 @@ function zombieMaterial(base, tint, rimColor) {
 const ghosts = [
   { x: 1, z: -30, height: 1.9, tint: 0x9a9c8c, rimColor: 0x8fa890, speed: 1.1 },
   { x: -2, z: -48, height: 2.1, tint: 0x808a74, rimColor: 0x93a0a8, speed: .9 },
-  { x: 2, z: -70, height: 1.8, tint: 0x9c7c74, rimColor: 0xa8403a, speed: 1.45 }
+  { x: 2, z: -70, height: 1.8, tint: 0x9c7c74, rimColor: 0xa8403a, speed: 1.45 },
+  { x: -15, z: -99, height: 2, tint: 0x808a74, rimColor: 0x93a0a8, speed: 1 },
+  { x: 15, z: -102, height: 1.85, tint: 0x9a9c8c, rimColor: 0x8fa890, speed: 1.2 },
+  { x: 7, z: -148, height: 2.2, tint: 0x9c7c74, rimColor: 0xa8403a, speed: 1.3 }
 ].map((z, index) => {
   const o = fit('zombie', z.height, 'y', T.SkeletonUtils.clone(models.zombie.scene)), model = o.children[0], skins = [];
   model.traverse(n => {
@@ -611,11 +668,11 @@ const wallDecal = (mat, s, y, z, w, h, out = .13) => {
   m.rotation.y = -s * Math.PI / 2; m.position.set(s * (6 - out), y, z); m.scale.set(w, h, 1); S.add(m);
   return m;
 };
-for (let i = 0; i < 46; i++) floorDecal(crack, b2(-4.6, 4.6), b2(-90, 0), b2(1.4, 3.6), b2(1.4, 3.6));
-for (let i = 0; i < 13; i++) { const x = b2(-4, 4), z = -i * 6.6 - b2(4, 8), w = b2(.7, 1.8); floorDecal(bloodPool, x, z, w, w); }
+for (let i = 0; i < 70; i++) floorDecal(crack, b2(-4.6, 4.6), b2(END, 0), b2(1.4, 3.6), b2(1.4, 3.6));
+for (let i = 0; i < 20; i++) { const x = b2(-4, 4), z = -i * 6.6 - b2(4, 8), w = b2(.7, 1.8); floorDecal(bloodPool, x, z, w, w); }
 for (const [x, z, a] of [[-.8, -9, .25], [2.2, -34, -.5], [-1.4, -58, .15], [.2, -84, 0]]) floorDecal(drag, x, z, .8, 4.6, a);
-for (const s of [-1, 1]) for (let z = -5; z > -90; z -= b2(5, 10)) wallDecal(grime, s, b2(4, 9), z, b2(1.6, 3.2), b2(3, 7), .14);
-for (const [s, y, z] of [[-1, 1.5, -10.6], [-1, 1.25, -11.3], [1, 1.6, -26], [1, 1.3, -26.7], [-1, 1.7, -44], [1, 1.45, -71], [-1, 1.4, -86]])
+for (const s of [-1, 1]) for (let z = -5; z > END; z -= b2(5, 10)) if (!inGap(z)) wallDecal(grime, s, b2(4, 9), z, b2(1.6, 3.2), b2(3, 7), .14);
+for (const [s, y, z] of [[-1, 1.5, -10.6], [-1, 1.25, -11.3], [1, 1.6, -34], [1, 1.3, -34.7], [-1, 1.7, -44], [1, 1.45, -71], [-1, 1.4, -86]])
   wallDecal(hand, s, y, z, .34, .34, .16).rotation.z = b2(-.5, .5);
 
 /* broken and boarded windows */
@@ -657,21 +714,21 @@ const clockFace = (h, m) => decalMat(256, 256, g => {
 }, { emissive: 0x15130c });
 wallDecal(clockFace(3, 17), 1, 3.9, -20, 1.2, 1.2, .2);
 wallDecal(clockFace(11, 52), -1, 3.9, -39, 1.2, 1.2, .2);
-wallDecal(clockFace(7, 4), 1, 3.9, -68, 1.2, 1.2, .2);
+wallDecal(clockFace(7, 4), 1, 3.9, -56, 1.2, 1.2, .2);
 
 /* rubble, fallen beams, tyres, dry grass, vines */
 const chunk = new T.DodecahedronGeometry(.5, 0), blade = new T.ConeGeometry(.5, 1, 4);
 const deadGrass = new T.MeshStandardMaterial({ color: 0x5c5030, roughness: 1 });
 const bark = new T.MeshStandardMaterial({ color: 0x1d1611, roughness: 1 });
-for (let i = 0; i < 22; i++) {
-  const s = i % 2 ? 1 : -1, cx = s * b2(4.9, 5.7), cz = b2(-89, -3);
+for (let i = 0; i < 34; i++) {
+  const s = i % 2 ? 1 : -1, cx = s * b2(4.9, 5.7), cz = b2(END + 1, -3);
   for (let k = 0; k < 16; k++) { const d = b2(.08, .55); put(chunk, k % 3 ? stone : walls[0], cx + b2(-.6, .6), d * .3, cz + b2(-1, 1), d, d * b2(.5, 1), d, b2(0, 6)); }
   if (i % 3 === 0) block(iron, cx - s * .5, .35, cz, .14, .14, b2(2, 3.4), b2(-.6, .6));
 }
 const tyre = new T.TorusGeometry(.34, .13, 8, 18).rotateX(Math.PI / 2), rubber = new T.MeshStandardMaterial({ color: 0x0b0b0a, roughness: .9 });
-for (let i = 0; i < 11; i++) put(tyre, rubber, b2(2.6, 5) * (r2() < .5 ? -1 : 1), .15, b2(-88, -6), 1, 1, 1, b2(0, 6));
-for (let i = 0; i < (low ? 90 : 220); i++) {
-  const s = r2() < .5 ? -1 : 1, cx = s * b2(4.3, 5.8), cz = b2(-90, 0);
+for (let i = 0; i < 11; i++) put(tyre, rubber, b2(2.6, 5) * (r2() < .5 ? -1 : 1), .15, b2(END + 2, -6), 1, 1, 1, b2(0, 6));
+for (let i = 0; i < (low ? 140 : 340); i++) {
+  const s = r2() < .5 ? -1 : 1, cx = s * b2(4.3, 5.8), cz = b2(END, 0);
   for (let k = 0; k < 5; k++) { const h = b2(.12, .48); put(blade, deadGrass, cx + b2(-.15, .15), h / 2, cz + b2(-.15, .15), .05, h, .05, b2(0, 6)); }
 }
 function limb(from, dir, len, radius, depth) {
@@ -684,12 +741,13 @@ function limb(from, dir, len, radius, depth) {
   if (depth) for (let k = 0; k < 3; k++)
     limb(to, dir.clone().add(new T.Vector3(b2(-.9, .9), b2(-.3, .7), b2(-.9, .9))).normalize(), len * b2(.6, .8), radius * .6, depth - 1);
 }
-for (let i = 0; i < 10; i++) {
+for (let i = 0; i < 16; i++) {
   const s = i % 2 ? 1 : -1;
   limb(new T.Vector3(s * 5.1, 0, -i * 8.7 - 12), new T.Vector3(-s * .12, 1, b2(-.1, .1)).normalize(), b2(1.6, 2.3), .14, 4);
 }
 for (const s of [-1, 1]) for (let i = 0; i < 9; i++) {
-  let y = b2(5, 10), z = b2(-88, -4);
+  let y = b2(5, 10), z = b2(END + 2, -4);
+  if (inGap(z)) continue;
   for (let k = 0; k < 34 && y > .2; k++) { block(bark, s * 5.8, y, z, .05, .24, .05, 0); put(chunk, bark, s * 5.76, y, z + b2(-.2, .2), .03, .12, .14, 0); y -= .18; z += b2(-.14, .14); }
 }
 flush();
@@ -711,7 +769,8 @@ const wrecks = [];
 S.children.filter(o => o.isGroup && o.children[0] && (o.children[0] === models.muscle.scene || o.children[0] === models.police.scene))
   .forEach(o => { rot(o, 0x6b5c50); wrecks.push({ x: o.position.x, z: o.position.z }); });
 [['muscle', -3.9, -10, .5, 0x5a3b28], ['police', 3.9, -14, -.3, 0x55544c], ['muscle', -4, -37, 2.8, 0x3c3a34], ['police', 3.9, -48, .7, 0x6a4330],
- ['muscle', 4, -66, 3.4, 0x4a4238], ['police', -3.9, -75, -.6, 0x3f4a44], ['muscle', 3.8, -83, 1.1, 0x52301f]].forEach(([name, x, z, turn, tone], i) => {
+ ['muscle', 4, -66, 3.4, 0x4a4238], ['police', -3.9, -75, -.6, 0x3f4a44], ['muscle', 3.8, -83, 1.1, 0x52301f], ['police', -3.9, -104, .4, 0x55544c], ['muscle', 3.9, -121, 2.6, 0x3c3a34],
+ ['muscle', -15.8, -33, .2, 0x6a4330], ['police', 15.8, -122, -.4, 0x3f4a44], ['police', -9, -151, 1.9, 0x52301f], ['muscle', 10, -163, .9, 0x5a3b28]].forEach(([name, x, z, turn, tone], i) => {
   const holder = fit(name, 4.1, 'long', models[name].scene.clone(true));
   rot(holder, tone);
   holder.rotation.set(0, turn, i % 3 === 0 ? .09 : 0);
@@ -720,6 +779,8 @@ S.children.filter(o => o.isGroup && o.children[0] && (o.children[0] === models.m
   wrecks.push({ x, z });
   floorDecal(crack, x, z, 4, 4);
 });
+
+wrecks.forEach(c => solid(c.x, c.z, 1.7, 3.6));
 
 /* a tipped wheelchair wheel still turning, and a child's bear left in the road */
 const chair = new T.Group();
@@ -747,7 +808,7 @@ const figure = canvas(128, 192, g => {
   g.filter = 'none'; blot(g, 56, 55, 2.6, '#d8d2b8'); blot(g, 73, 55, 2.6, '#d8d2b8');
 });
 const shades = [[-1, 4.2, -15], [1, 6.4, -27], [-1, 4.2, -43], [1, 4.2, -59], [-1, 6.4, -71]].map(([s, y, wz]) => {
-  const w = windows.filter(q => q.s === s && Math.abs(q.y - y) < .5).sort((a, b) => Math.abs(a.z - wz) - Math.abs(b.z - wz))[0];
+  const w = windows.filter(q => q.s === s && q.x === s * 6 && Math.abs(q.y - y) < .5).sort((a, b) => Math.abs(a.z - wz) - Math.abs(b.z - wz))[0];
   const back = wallDecal(new T.MeshBasicMaterial({ color: 0x4a3c1c }), s, w.y, w.z, .9, 1.35, .13);
   const m = wallDecal(new T.MeshBasicMaterial({ map: texture(figure, true), transparent: true, depthWrite: false }), s, w.y - .05, w.z, .85, 1.25, .16);
   return { m, back, x: s * 6, z: w.z, fade: 1 };
@@ -756,7 +817,7 @@ const shades = [[-1, 4.2, -15], [1, 6.4, -27], [-1, 4.2, -43], [1, 4.2, -59], [-
 /* loose paper blowing down the street */
 const paper = new T.MeshStandardMaterial({ color: 0x8d8670, roughness: 1, side: T.DoubleSide });
 const sheets = Array.from({ length: low ? 25 : 60 }, () => {
-  const m = new T.Mesh(plane, paper); m.scale.set(.18, .24, 1); m.position.set(b2(-4.8, 4.8), .04, b2(-90, 0)); S.add(m);
+  const m = new T.Mesh(plane, paper); m.scale.set(.18, .24, 1); m.position.set(b2(-4.8, 4.8), .04, b2(END, 0)); S.add(m);
   return { m, phase: b2(0, 7) };
 });
 
@@ -818,7 +879,7 @@ function haunt(dt, p) {
     const gust = Math.max(0, Math.sin(t * .6 + q.phase));
     q.m.position.x += Math.sin(t + q.phase) * gust * dt * .5;
     q.m.position.z += gust * gust * dt * 1.6;
-    if (q.m.position.z > 2) q.m.position.z -= 92;
+    if (q.m.position.z > 2) q.m.position.z -= 142;
     q.m.position.y = .04 + gust * gust * .35 * Math.abs(Math.sin(t * 3 + q.phase));
     q.m.rotation.set(-Math.PI / 2 + gust * Math.sin(t * 4 + q.phase), 0, q.phase + gust * t);
   }
@@ -843,15 +904,15 @@ const fsVert = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectio
 
 /* ---------- 5. volumetric light: ray march through lamp cones, stopped by scene depth ---------- */
 const vol = new T.ShaderPass(new T.ShaderMaterial({
-  defines: { STEPS: low ? 20 : 40, LAMPS: lampPos.length },
+  defines: { STEPS: low ? 20 : 40, LAMPS: lampPos.length, GHOSTS: ghosts.length },
   uniforms: {
-    shaft: { value: [0, 1, 2].map(() => new T.Vector4()) }, shaftColor: { value: ghosts.map(q => new T.Color(q.rimColor)) },
+    shaft: { value: ghosts.map(() => new T.Vector4()) }, shaftColor: { value: ghosts.map(q => new T.Color(q.rimColor)) },
     tScene: { value: null }, tDepth: { value: null }, lamp: { value: lampPos }, lampI: { value: lamps.map(() => 1) }, time: { value: 0 },
     invProj: { value: new T.Matrix4() }, camWorld: { value: new T.Matrix4() }, beam: { value: new T.Vector3(1, 0, 0) }
   },
   vertexShader: fsVert,
   fragmentShader: `
-    uniform sampler2D tScene, tDepth; uniform mat4 invProj, camWorld; uniform float lampI[LAMPS]; uniform vec3 lamp[LAMPS], beam, shaftColor[3]; uniform vec4 shaft[3]; uniform float time; varying vec2 vUv;
+    uniform sampler2D tScene, tDepth; uniform mat4 invProj, camWorld; uniform float lampI[LAMPS]; uniform vec3 lamp[LAMPS], beam, shaftColor[GHOSTS]; uniform vec4 shaft[GHOSTS]; uniform float time; varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
       vec4 v = invProj * vec4(vUv*2.-1., texture2D(tDepth, vUv).x*2.-1., 1.);
@@ -876,14 +937,14 @@ const vol = new T.ShaderPass(new T.ShaderMaterial({
         t += stepLen;
       }
       /* rotating lighthouse beam: closest distance between the view ray and the beam */
-      vec3 o = vec3(0.,23.3,-96.), w = eye - o;
+      vec3 o = vec3(0.,23.3,${LZ}.), w = eye - o;
       float b = dot(dir,beam), d0 = dot(dir,w), e0 = dot(beam,w);
       float s = clamp((e0 - b*d0) / max(1.-b*b, .001), 0., 70.);
       float tr = clamp(dot(o + beam*s - eye, dir), 0., dist);
       float gap = length(eye + dir*tr - (o + beam*s)), width = .35 + s*.07;
       light += vec3(.55,.82,1.) * exp(-gap*gap/(width*width)) * smoothstep(70., 0., s) * smoothstep(0., 3., s) * .45;
       /* a shaft of light that follows each zombie, hidden by anything in front of it */
-      for(int j=0;j<3;j++){
+      for(int j=0;j<GHOSTS;j++){
         vec3 base = shaft[j].xyz, rel = eye - base;
         float along = dir.y, a0 = dot(dir,rel);
         float h = clamp((rel.y - along*a0) / max(1.-along*along, .001), 0., 4.5);
@@ -976,8 +1037,8 @@ function ring(point, color, size, flat = true) {
 function flashAt(point, color, power) {
   flashLight.position.copy(point); flashLight.color.set(color); flashLight.intensity = power;
 }
-let shake = 0, msg = 'Nobody has walked here in years. Find three notes. Reach the lighthouse. Space fires, F torch.',
-  until = 9, got = 0, t = 0, cool = 0, hp = 100, yaw = 0;
+let shake = 0, msg = 'Nobody has walked here in years. Four ways lead into the lighthouse: three notes, a brass key, the generator, or your gun. Space fires, F torch.',
+  until = 12, got = 0, t = 0, cool = 0, hp = 100, yaw = 0;
 const ray = new T.Raycaster();
 C.position.set(0, 1.7, 0);
 
@@ -999,6 +1060,12 @@ shoot = () => {
     flashAt(hit.point, gh.rimColor, 5);
     shake = last_ ? .3 : .2; marker.style.opacity = 1; marker.style.color = last_ ? '#ff6a5a' : '#fff';
     if (last_) { gh.dying = .001; gh.o.remove(gh.hitbox); msg = 'The Absent forgets itself.'; until = t + 4; }
+  } else if ((hit.object === boardTarget || boards.includes(hit.object)) && east.lock.on) {
+    burst(hit.point, spark, 30, 5); flashAt(hit.point, 0xffa040, 3);
+    S.remove(boards[boardHits]);
+    if (++boardHits === boards.length) { east.lock.on = false; S.remove(boardTarget); msg = 'The boards give way. The east side is open.'; }
+    else msg = `The boards splinter. ${boards.length - boardHits} left.`;
+    until = t + 3;
   } else if (hit.object === road) {
     burst(hit.point, splash, 22, 3.5); ring(hit.point, 0x6fb8cc, .6);
   } else {
@@ -1023,19 +1090,12 @@ function frame(now) {
   last = now; t += dt; cool -= dt;
   yaw += ((keys.a || keys.arrowleft ? 1 : 0) - (keys.d || keys.arrowright ? 1 : 0)) * 1.7 * dt;
   const v = ((keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0)) * (keys.shift ? 7 : 4) * dt, p = C.position;
-  /* walls: street, then a 2.4 m doorway, then the lift room */
-  let nx = p.x - Math.sin(yaw) * v, nz = Math.min(2, p.z - Math.cos(yaw) * v);
-  if (got === 3 && p.z < -86) doorOpen = Math.min(1, doorOpen + dt * 1.2);
-  doors.forEach((d, i) => d.position.x = (i ? 1 : -1) * (.6 + doorOpen * 1.15));
-  const lined = Math.abs(nx) < 1.05, open = doorOpen > .7;
-  if (nz < -91.3 && p.z >= -91.3 && !(open && lined)) nz = -91.3;
-  if (nz < -92.7) nx = Math.max(-2.5, Math.min(2.5, nx));
-  else if (nz < -91.3) nx = Math.max(-.85, Math.min(.85, nx));
-  else nx = Math.max(-4, Math.min(4, nx));
-  for (const c of wrecks) if (Math.abs(nx - c.x) < 1.15 && Math.abs(nz - c.z) < 2.1) nx = c.x - Math.sign(c.x) * 1.15;
-  p.x = nx;
-  p.z = Math.max(-96.5, nz);
-  rain.visible = p.z > -91.7;
+  /* slide along walls: try each axis on its own */
+  const nx = p.x - Math.sin(yaw) * v, nz = p.z - Math.cos(yaw) * v;
+  if (free(nx, p.z)) p.x = nx;
+  if (free(p.x, nz)) p.z = nz;
+  const inside = Math.abs(p.x) < 3 && Math.abs(p.z - LZ) < 3;
+  rain.visible = !inside;
   shake *= .86; muzzle.intensity *= .7;
   C.rotation.set((Math.random() - .5) * shake * .2, yaw, 0);
   p.y = 1.7 + (v ? Math.sin(t * 9) * .04 : 0);
@@ -1056,7 +1116,11 @@ function frame(now) {
     const dx = p.x - q.o.position.x, dz = p.z - q.o.position.z, d = Math.hypot(dx, dz);
     q.o.rotation.y = Math.atan2(dx, dz);
     const chasing = d < 14 && d > 1 && q.stagger <= 0;
-    if (chasing) { q.o.position.x += dx / d * q.speed * dt; q.o.position.z = Math.max(-90, q.o.position.z + dz / d * q.speed * dt); }
+    if (chasing) {
+      const gx = q.o.position.x + dx / d * q.speed * dt, gz = q.o.position.z + dz / d * q.speed * dt;
+      if (free(gx, q.o.position.z)) q.o.position.x = gx;
+      if (free(q.o.position.x, gz)) q.o.position.z = gz;
+    }
     if (d < 1.3) hp -= 18 * dt;
     const running = d < 6 ? 1 : 0;
     q.walk.setEffectiveWeight(1 - running); q.run.setEffectiveWeight(running);
@@ -1090,16 +1154,31 @@ function frame(now) {
     rp[i] = y; rp[i + 3] = y + .02; rp[i - 1] += sway; rp[i + 2] += sway;
   }
   rainGeo.attributes.position.needsUpdate = true;
-  rain.position.z = p.z;
+  rain.position.set(p.x, 0, p.z);
 
-  if (p.z < -89 && got < 3) { msg = `The door is sealed. Find all three notes: ${3 - got} still behind you.`; until = t + 3; }
-  if (p.z < -92.8 && got === 3) {                 /* inside: the lift takes you down */
+  const near = (x, z, r) => Math.hypot(p.x - x, p.z - z) < r;
+  const say = (text, len = 3) => { msg = text; until = t + len; };
+  if (keyItem.visible) {
+    keyItem.rotation.y = t * 1.5;
+    if (near(keyItem.position.x, keyItem.position.z, 1.6)) { keyItem.visible = false; hasKey = true; say('A brass key: “Keeper, west door.”', 5); }
+  }
+  if (!powered && near(16.4, -88, 1.8)) { powered = true; lever.rotation.z = -.7; say('The generator coughs awake. Something unlocks at the back of the lighthouse.', 5); }
+  front.unlocked = got === 3; west.unlocked = hasKey; north.unlocked = powered;
+  for (const e of [front, west, north]) {
+    const close_ = near(e.x + e.ox, e.z + e.oz, 2.6);
+    if (close_ && e.unlocked) e.open = Math.min(1, e.open + dt * 1.2);
+    else if (close_) say(e === front ? `Sealed. Find all three notes: ${3 - got} left.` : e === west ? 'Locked. The keeper left a key in the west streets.' : 'No power. Find the generator in the east streets.');
+    e.leaves.forEach((d, i) => { const off = (i ? 1 : -1) * (.6 + e.open * 1.15); d.position.x = e.at(off, 3.1)[0]; d.position.z = e.at(off, 3.1)[1]; });
+    if (e.open > .7) e.lock.on = false;
+  }
+  if (east.lock.on && near(east.x + 1, east.z, 2.6)) say('Boarded up. You could shoot your way in.');
+  if (near(0, LZ, 1.3)) {                          /* on the lift: down you go */
     ride += dt;
-    msg = 'The lift takes you down.'; until = t + 2;
+    say('The lift takes you down.', 2);
     fade.style.opacity = Math.min(1, ride / 1.5);
     if (ride > 1.6) return close();
   }
-  hud.textContent = `The Upper City · Notes ${got}/3 · Identity ${hp | 0}%${t < until ? ' — ' + msg : ''}`;
+  hud.textContent = `The Upper City · Notes ${got}/3 · Key ${hasKey ? 'yes' : 'no'} · Power ${powered ? 'on' : 'off'} · Identity ${hp | 0}%${t < until ? ' — ' + msg : ''}`;
 
   haunt(dt, p);
   mirror.material.uniforms.time.value = t;
