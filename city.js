@@ -1339,6 +1339,72 @@ function close() {
   skip();
 }
 
+/* ---------- fires: shader flames, rising embers and smoke, flickering light ---------- */
+const flameVert = `varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
+const flameFrag = `uniform float time, seed; varying vec2 v;
+  float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+  float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
+  void main(){
+    vec2 q = vec2(v.x*4. + seed, v.y*3. - time*2.6);
+    float k = n(q)*.65 + n(q*2.3 - vec2(0., time*1.7))*.35;
+    float x = abs(v.x - .5 + (k - .5)*.35*v.y) * 2.;
+    float a = smoothstep(0., .45, (1. - x/(1. - v.y*.8)) * (1. - v.y) + (k - .5)*.9) * smoothstep(0., .08, v.y);
+    vec3 c = mix(vec3(1.,.12,.01), vec3(1.,.75,.2), smoothstep(.35, .95, a*(1. - v.y)));
+    gl_FragColor = vec4(c*1.8, a);
+  }`;
+const flameGeo = new T.PlaneGeometry(1, 1).translate(0, .5, 0);
+const soft = texture(canvas(64, 64, g => {
+  const r = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  r.addColorStop(0, '#ffffffff'); r.addColorStop(1, '#ffffff00');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+}));
+const char = new T.MeshStandardMaterial({ color: 0x080605, roughness: 1 });
+const fires = [[-3.6, -16, 1], [3.5, -37, 1.35], [-3.3, -63, .9], [2.8, -90, 1.2], [-4, -118, 1.5]].map(([x, z, size], i) => {
+  const g = new T.Group(); g.position.set(x, 0, z); S.add(g);
+  for (let k = 0; k < 6; k++) {                     /* charred wood under the flames */
+    const log = cyl(.06 * size, .08 * size, .9 * size, char, 0, .1 + (k % 2) * .08, 0, g);
+    log.rotation.set(0, k * 1.1, Math.PI / 2 - .15);
+  }
+  const flames = [[0, 0, 1.1, 1.6], [-.3, .15, .7, 1], [.32, -.12, .75, 1.15]].map(([ox, oz, w, h], k) => {
+    const time = { value: 0 };
+    const m = new T.Mesh(flameGeo, new T.ShaderMaterial({ uniforms: { time, seed: { value: i * 7 + k * 3.1 } },
+      vertexShader: flameVert, fragmentShader: flameFrag, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide }));
+    m.position.set(ox * size, .05, oz * size); m.scale.set(w * size, h * size, 1); m.raycast = () => {};
+    g.add(m);
+    return { m, time };
+  });
+  const puffs = (count, opts) => Array.from({ length: count }, (_, k) => {
+    const p = new T.Sprite(new T.SpriteMaterial({ map: soft, transparent: true, depthWrite: false, ...opts }));
+    p.raycast = () => {}; g.add(p);
+    return { p, age: k / count, drift: Math.random() * 6.3 };
+  });
+  const embers = puffs(low ? 8 : 18, { color: 0xffa030, blending: T.AdditiveBlending });
+  const smoke = puffs(low ? 5 : 10, { color: 0x1a1614 });
+  let light = null;                                 /* fewer real lights on phones */
+  if (!low || i % 2 === 0) { light = new T.PointLight(0xff7a25, 2, 11 * size, 2); light.position.set(0, size, 0); g.add(light); }
+  return { x, z, size, flames, embers, smoke, light };
+});
+function burn(dt) {
+  for (const f of fires) {
+    const face = Math.atan2(C.position.x - f.x, C.position.z - f.z);
+    for (const { m, time } of f.flames) { m.rotation.y = face; time.value = t; }
+    if (f.light) f.light.intensity = f.size * (2 + Math.sin(t * 11 + f.z) * .35 + Math.sin(t * 23 + f.x) * .25);
+    for (const e of f.embers) {
+      e.age = (e.age + dt * .7) % 1;
+      const a = e.age;
+      e.p.position.set(Math.sin(e.drift + a * 7) * .4 * a * f.size, .2 + a * 3 * f.size, Math.cos(e.drift * 2 + a * 5) * .4 * a * f.size);
+      e.p.scale.setScalar(.07 * (1 - a));
+    }
+    for (const e of f.smoke) {
+      e.age = (e.age + dt * .25) % 1;
+      const a = e.age;
+      e.p.position.set(a * a * 1.2 + Math.sin(e.drift + a * 4) * .3, f.size + a * 4, Math.cos(e.drift + a * 3) * .3);
+      e.p.scale.setScalar(f.size * (.5 + a * 1.8));
+      e.p.material.opacity = .5 * Math.sin(a * Math.PI);
+    }
+  }
+}
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(.05, Math.max(0, (now - last) / 1000));
@@ -1470,6 +1536,7 @@ function frame(now) {
 
   haunt(dt, p);
   drive(dt, p);
+  burn(dt);
   sea.material.uniforms.time.value = t;
   buoyMat.color.set(0xff2a1c).multiplyScalar(t % 2 < .3 ? 6 : .3);
   mirror.material.uniforms.time.value = t;
