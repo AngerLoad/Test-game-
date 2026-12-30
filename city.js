@@ -14,14 +14,6 @@ document.body.append(root);
 const [hud, pad] = root.children, keys = {};
 let done = false, shoot = () => {}, wake = () => {}, press = () => {};
 root.addEventListener('pointerdown', () => wake());
-   function updateAlienFrame(clock, alienMesh, state) {
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const { phase, step, open, stride, attack, chew } = state;
-  const verts = buildAlien(phase, step, open, stride, attack, chew, dt);
-  const pos = alienMesh.geometry.attributes.position;
-  pos.array.set(verts);
-  pos.needsUpdate = true;
-}
 
 function onKey(e) {
   if (done) return;
@@ -768,7 +760,16 @@ wallDecal(clockFace(7, 4), 1, 3.9, -56, 1.2, 1.2, .2);
 /* rubble, fallen beams, tyres, dry grass, vines */
 const chunk = new T.DodecahedronGeometry(.5, 0), blade = new T.ConeGeometry(.5, 1, 4);
 const deadGrass = new T.MeshStandardMaterial({ color: 0x5c5030, roughness: 1 });
-const bark = new T.MeshStandardMaterial({ color: 0x1d1611, roughness: 1 });
+/* ridged bark drawn in code, used for both colour and relief */
+const barkMap = texture(canvas(256, 256, g => {
+  g.fillStyle = '#4a3d31'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 700; i++) {
+    g.fillStyle = ['#1c1510', '#2b221b', '#6a5a49', '#7b6d5c'][i % 4];
+    g.fillRect(b2(0, 256), b2(-40, 256), b2(1, 5), b2(12, 60));
+  }
+}), true);
+barkMap.repeat.set(2, 1.5);
+const bark = new T.MeshStandardMaterial({ color: 0x8a7a6a, map: barkMap, bumpMap: barkMap, bumpScale: .06, roughness: 1 });
 for (let i = 0; i < 34; i++) {
   const s = i % 2 ? 1 : -1, cx = s * b2(4.9, 5.7), cz = b2(END + 1, -3);
   for (let k = 0; k < 16; k++) { const d = b2(.08, .55); put(chunk, k % 3 ? stone : walls[0], cx + b2(-.6, .6), d * .3, cz + b2(-1, 1), d, d * b2(.5, 1), d, b2(0, 6)); }
@@ -780,19 +781,42 @@ for (let i = 0; i < (low ? 140 : 340); i++) {
   const s = r2() < .5 ? -1 : 1, cx = s * b2(4.3, 5.8), cz = b2(END, 0);
   for (let k = 0; k < 5; k++) { const h = b2(.12, .48); put(blade, deadGrass, cx + b2(-.15, .15), h / 2, cz + b2(-.15, .15), .05, h, .05, b2(0, 6)); }
 }
-function limb(from, dir, len, radius, depth) {
+/* dead trees: tapered, crooked wood that thins as it forks, with roots and fine twigs */
+const wood2 = new T.CylinderGeometry(.74, 1, 1, 8, 1, true), UP = new T.Vector3(0, 1, 0);
+function segment(from, dir, len, radius) {
+  const key = wood2.uuid + bark.uuid;
+  if (!batches.has(key)) batches.set(key, { geo: wood2, mat: bark, items: [] });
   const to = from.clone().addScaledVector(dir, len);
-  const key = unitCyl.uuid + bark.uuid;
-  if (!batches.has(key)) batches.set(key, { geo: unitCyl, mat: bark, items: [] });
   const m = new T.Matrix4().compose(from.clone().lerp(to, .5),
-    new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), dir), new T.Vector3(radius * 2, len, radius * 2));
+    new T.Quaternion().setFromUnitVectors(UP, dir), new T.Vector3(radius, len * 1.07, radius));
   batches.get(key).items.push({ matrix: m, color: null });
-  if (depth) for (let k = 0; k < 3; k++)
-    limb(to, dir.clone().add(new T.Vector3(b2(-.9, .9), b2(-.3, .7), b2(-.9, .9))).normalize(), len * b2(.6, .8), radius * .6, depth - 1);
+  return to;
+}
+const crook = (dir, k, lift) => dir.clone().add(new T.Vector3(b2(-k, k), b2(-k, k) + lift, b2(-k, k))).normalize();
+function limb(from, dir, len, radius, depth) {
+  let p = from, d = dir, r = radius;
+  for (let i = 0; i < 3; i++) {                  /* three bent pieces per limb */
+    d = crook(d, .22, .05);
+    p = segment(p, d, len / 3, r);
+    r *= .86;
+    if (i < 2 && depth < 3 && r2() < .5) segment(p, crook(d, 1.1, .1), len * b2(.2, .4), r * .3);   /* side twig */
+  }
+  if (!depth) return;
+  const n = r2() < .35 ? 3 : 2, side = new T.Vector3().crossVectors(d, UP.clone().set(0, 1, .01)).normalize(), turn = b2(0, 6);
+  for (let k = 0; k < n; k++) {
+    const out = side.clone().applyAxisAngle(d, turn + k * Math.PI * 2 / n), angle = k ? b2(.55, .95) : b2(.15, .4);
+    const next = d.clone().multiplyScalar(Math.cos(angle)).addScaledVector(out, Math.sin(angle));
+    next.y += .15;
+    limb(p, next.normalize(), len * (k ? b2(.6, .75) : b2(.75, .85)), r * (k ? .65 : .8), depth - 1);
+  }
 }
 for (let i = 0; i < 16; i++) {
-  const s = i % 2 ? 1 : -1;
-  limb(new T.Vector3(s * 5.1, 0, -i * 8.7 - 12), new T.Vector3(-s * .12, 1, b2(-.1, .1)).normalize(), b2(1.6, 2.3), .14, 4);
+  const s = i % 2 ? 1 : -1, base = new T.Vector3(s * 5.1, 0, -i * 8.7 - 12), radius = b2(.17, .23);
+  for (let k = 0; k < 6; k++) {                  /* roots flaring into the ground */
+    const a = k * Math.PI / 3 + b2(-.3, .3);
+    segment(base.clone().setY(.28), new T.Vector3(Math.cos(a), -.55, Math.sin(a)).normalize(), b2(.45, .7), radius * .55);
+  }
+  limb(base, new T.Vector3(-s * .12, 1, b2(-.1, .1)).normalize(), b2(1.8, 2.5), radius, low ? 3 : 4);
 }
 for (const s of [-1, 1]) for (let i = 0; i < 9; i++) {
   let y = b2(5, 10), z = b2(END + 2, -4);
