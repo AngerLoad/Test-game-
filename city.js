@@ -577,19 +577,38 @@ const ghosts = [
   const walk = mixer.clipAction(clip('walk')), run = mixer.clipAction(clip('run'));
   walk.play(); run.play(); run.setEffectiveWeight(0);
   mixer.update(index * .37);                    /* out of step with each other */
-  return {
-    o, hitbox, mixer, walk, run, skins, speed: z.speed, rimColor: z.rimColor, hp: 2,
-    flash: 0, stagger: 0, dying: 0, runBlend: 0, attackTimer: 0,
-    attackCooldown: .35 + index * .23, hitKick: 0,
-    bones: {
-      spine: model.getObjectByName('Spine02'), midSpine: model.getObjectByName('Spine01'),
-      head: model.getObjectByName('Head'), neck: model.getObjectByName('neck'),
-      leftArm: model.getObjectByName('LeftArm'), rightArm: model.getObjectByName('RightArm'),
-      leftForeArm: model.getObjectByName('LeftForeArm'), rightForeArm: model.getObjectByName('RightForeArm'),
-      leftShoulder: model.getObjectByName('LeftShoulder'), rightShoulder: model.getObjectByName('RightShoulder')
-    }
-  };
+  o.rotation.order = 'YXZ';                    /* turn first, then lean or fall */
+  const bones = {};
+  for (const name of ['Spine', 'Spine02', 'Head', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg'])
+    bones[name] = { b: model.getObjectByName(name), base: new T.Quaternion() };
+  return { o, hitbox, mixer, walk, run, skins, bones, height: z.height, pace: 0, run01: 0, kx: 0, kz: 0, recoil: 0, speed: z.speed, rimColor: z.rimColor, hp: 2, flash: 0, stagger: 0, dying: 0 };
 });
+/* bend a bone about the zombie's own left-right axis, on top of the clip; negative leans back */
+const AXIS = new T.Vector3(), PQ = new T.Quaternion(), RQ = new T.Quaternion();
+function bend(q, name, angle) {
+  const e = q.bones[name];
+  if (!e.b || !angle) return;
+  e.b.parent.getWorldQuaternion(PQ);
+  AXIS.set(1, 0, 0).applyQuaternion(q.o.quaternion).applyQuaternion(PQ.invert()).normalize();
+  e.b.quaternion.premultiply(RQ.setFromAxisAngle(AXIS, angle));
+}
+const smooth = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+/* play the clips, then layer recoil, lunge and knee buckle over them */
+function pose(q, dt, lean, buckle) {
+  for (const e of Object.values(q.bones)) if (e.b && e.saved) e.b.quaternion.copy(e.base);
+  q.mixer.update(dt);
+  for (const e of Object.values(q.bones)) if (e.b) { e.base.copy(e.b.quaternion); e.saved = true; }
+  q.o.updateMatrixWorld(true);
+  bend(q, 'Spine', lean * .5); bend(q, 'Spine02', lean * .5); bend(q, 'Head', lean * .8);
+  for (const side of ['Left', 'Right']) { bend(q, side + 'UpLeg', -buckle); bend(q, side + 'Leg', buckle * 2); }
+}
+/* shove from a shot, spread over a few frames and stopped by walls */
+function knock(q, dt) {
+  const x = q.o.position.x + q.kx * dt, z = q.o.position.z + q.kz * dt;
+  if (free(x, q.o.position.z)) q.o.position.x = x;
+  if (free(q.o.position.x, z)) q.o.position.z = z;
+  const k = Math.exp(-8 * dt); q.kx *= k; q.kz *= k;
+}
 const gun = fit('shotgun', .52, 'long'), gunModel = gun.children[0];
 {
   const dim = new T.Box3().setFromObject(gunModel).getSize(new T.Vector3());
@@ -1212,50 +1231,21 @@ addEventListener('resize', size);
 /* ---------- game ---------- */
 /* impact effects: sparks, ichor, splashes, shock rings, a flash light and a hit marker */
 const fx = new T.Group(); S.add(fx);
-const bits = [], rings = [], stains = [];
-const bit = new T.BoxGeometry(.022, .022, .16);
-const boneBit = new T.BoxGeometry(.014, .016, .095);
-const splatGeo = new T.CircleGeometry(1, 18);
+const bits = [], rings = [], bit = new T.BoxGeometry(.022, .022, .16);
 const additive = color => new T.MeshBasicMaterial({ color, transparent: true, blending: T.AdditiveBlending, depthWrite: false });
-const spark = additive(hdr(0xffb04a, 5)), splash = additive(hdr(0xbfe6ee, 1.2));
-const ichor = new T.MeshBasicMaterial({ color: 0x5a0503, roughness: .8 });
-const bone = new T.MeshStandardMaterial({ color: 0xd8c9a2, roughness: .9 });
-const poolBase = new T.MeshBasicMaterial({ color: 0x3a0709, transparent: true, opacity: .52, depthWrite: false, side: T.DoubleSide });
+const spark = additive(hdr(0xffb04a, 5)), splash = additive(hdr(0xbfe6ee, 1.2)), ichor = new T.MeshBasicMaterial({ color: 0x5a0503 });
 const ringGeo = new T.RingGeometry(.82, 1, 40);
 const flashLight = new T.PointLight(0xffffff, 0, 9, 2); S.add(flashLight);   /* always present: avoids shader rebuilds */
 const marker = document.createElement('div');
 marker.style.cssText = 'position:absolute;left:50%;top:50%;margin:-18px;width:36px;height:36px;font:36px/36px monospace;text-align:center;color:#fff;opacity:0;pointer-events:none;z-index:1';
 marker.textContent = '✕';
 root.append(marker);
-function burst(point, mat, count, power, geometry = bit) {
+function burst(point, mat, count, power) {
   for (let i = 0; i < count; i++) {
-    const m = new T.Mesh(geometry, mat);
-    m.position.copy(point);
-    m.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
-    fx.add(m);
-    bits.push({ m, l: .35 + Math.random() * .65, spin: (Math.random() - .5) * 9,
+    const m = new T.Mesh(bit, mat);
+    m.position.copy(point); fx.add(m);
+    bits.push({ m, l: .35 + Math.random() * .5,
       v: new T.Vector3(Math.random() - .5, Math.random() * .8, Math.random() - .5).multiplyScalar(power) });
-  }
-}
-function bloodSplat(point, radius = .22) {
-  while (stains.length > 9) {
-    const old = stains.shift(); fx.remove(old);
-    old.material.dispose();
-  }
-  const m = new T.Mesh(splatGeo, poolBase.clone());
-  m.rotation.x = -Math.PI / 2;
-  m.rotation.z = Math.random() * Math.PI;
-  m.position.set(point.x + (Math.random() - .5) * .16, .018, point.z + (Math.random() - .5) * .16);
-  m.scale.set(radius * (.7 + Math.random() * .8), radius * (.55 + Math.random() * .5), 1);
-  fx.add(m); stains.push(m);
-  for (let i = 0; i < 4; i++) {
-    const d = new T.Mesh(splatGeo, poolBase.clone());
-    d.rotation.x = -Math.PI / 2;
-    d.position.set(m.position.x + (Math.random() - .5) * radius * 2.6, .019,
-      m.position.z + (Math.random() - .5) * radius * 2.6);
-    const r = radius * (.08 + Math.random() * .18);
-    d.scale.set(r, r * (.6 + Math.random() * .5), 1);
-    fx.add(d); stains.push(d);
   }
 }
 function ring(point, color, size, flat = true) {
@@ -1284,15 +1274,10 @@ shoot = () => {
   const gh = ghosts.find(q => q.hitbox === hit.object && q.hp > 0);
   if (gh) {
     const last_ = !--gh.hp;
-    gh.flash = 1; gh.stagger = .38; gh.hitKick = 1;
-    gh.o.position.addScaledVector(ray.ray.direction.clone().setY(0).normalize(), .8);
-    burst(hit.point, ichor, last_ ? 78 : 42, last_ ? 7.4 : 4.8);
-    burst(hit.point, bone, last_ ? 16 : 7, last_ ? 5.2 : 3.4, boneBit);
-    if (last_) {
-      const floorHit = hit.point.clone(); floorHit.y = .02;
-      bloodSplat(floorHit, .34);
-      burst(floorHit, ichor, 10, 2.2);
-    }
+    gh.flash = 1; gh.stagger = .35;
+    const push = ray.ray.direction.clone().setY(0).normalize();
+    gh.kx += push.x * 6; gh.kz += push.z * 6; gh.recoil = .001;
+    burst(hit.point, ichor, last_ ? 70 : 34, last_ ? 7 : 4.5);
     ring(hit.point, gh.rimColor, .7, false);
     ring(gh.o.position, gh.rimColor, last_ ? 3.2 : 1.6);
     flashAt(hit.point, gh.rimColor, 5);
@@ -1341,70 +1326,61 @@ function frame(now) {
 
   ghosts.forEach((q, i) => {
     const shaft = vol.material.uniforms.shaft.value[i], alive = q.hp > 0;
-    shaft.set(q.o.position.x, 0, q.o.position.z, alive ? 1 : Math.max(0, 1 - q.dying));
+    shaft.set(q.o.position.x, 0, q.o.position.z, alive ? 1 : Math.max(0, 1 - q.dying / 1.6));
     q.flash = Math.max(0, q.flash - dt * 6); q.stagger -= dt;
-    if (!alive && q.dying < 1.2) {
-      q.dying += dt * .8;
-      const fall = Math.min(1, q.dying);
-      q.o.position.y -= dt * (.25 + fall * .22);
-      q.o.rotation.z = (i % 2 ? -1 : 1) * fall * .72;
-      q.o.scale.y = 1 - fall * .2;
-      if (Math.random() < .6) burst(q.o.position.clone().setY(Math.random() * 1.6), ichor, 1, 1.5);
-      if (q.dying >= 1.2) S.remove(q.o);
+    const ease = r => 1 - Math.exp(-r * dt);
+    let recoil = 0;
+    if (q.recoil) {                            /* snaps back fast, recovers slowly */
+      q.recoil += dt;
+      recoil = q.recoil < .08 ? q.recoil / .08 : 1 - smooth((q.recoil - .08) / .45);
+      if (q.recoil > .53) q.recoil = 0;
     }
-    for (const u of q.skins) { u.flash.value = q.flash; u.dissolve.value = Math.min(1, q.dying); }
-    if (!alive) return;
-
-    q.stagger = Math.max(0, q.stagger - dt);
-    q.hitKick = Math.max(0, q.hitKick - dt * 3.2);
-    q.attackCooldown = Math.max(0, q.attackCooldown - dt);
-    q.attackTimer = Math.max(0, q.attackTimer - dt);
+    if (!alive) {
+      if (q.dying >= 2.6) return;
+      q.dying += dt;                           /* now counted in seconds */
+      knock(q, dt);
+      const buckle = smooth(q.dying / .4);
+      const fall = Math.min(1, Math.max(0, (q.dying - .2) / .7));
+      const hop = q.dying > .9 && q.dying < 1.15 ? Math.sin((q.dying - .9) / .25 * Math.PI) : 0;
+      q.o.rotation.x = -1.5 * fall * fall + .08 * hop;   /* gravity: slow start, hard landing */
+      q.o.rotation.z *= 1 - ease(6);
+      q.o.position.y = -q.height * .5 * (1 - Math.cos(buckle * .8)) * (1 - fall) + .12 * fall;
+      q.walk.timeScale = q.run.timeScale = 1 - smooth(q.dying / .5);   /* limbs go still */
+      pose(q, dt, -.5 * recoil - .25 * buckle, .8 * buckle * (1 - .6 * fall));
+      const gone = Math.max(0, (q.dying - 1.6) / 1);
+      for (const u of q.skins) { u.flash.value = q.flash; u.dissolve.value = Math.min(1, gone); }
+      if (q.dying < .9 && Math.random() < .4) burst(q.o.position.clone().setY(q.height * .6), ichor, 1, 1.5);
+      if (q.dying >= 2.6) S.remove(q.o);
+      return;
+    }
+    for (const u of q.skins) u.flash.value = q.flash;
+    knock(q, dt);
     const dx = p.x - q.o.position.x, dz = p.z - q.o.position.z, d = Math.hypot(dx, dz);
-    q.o.rotation.y = Math.atan2(dx, dz);
-    const chasing = d < 14 && d > 1.12 && q.stagger <= 0;
-    if (chasing) {
-      const gx = q.o.position.x + dx / d * q.speed * dt, gz = q.o.position.z + dz / d * q.speed * dt;
+    const turn = Math.atan2(dx, dz) - q.o.rotation.y;
+    q.o.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * ease(5);
+    const chasing = d < 14 && d > 1 && q.stagger <= 0;
+    q.pace += ((chasing ? 1 : 0) - q.pace) * ease(q.stagger > 0 ? 12 : 4);   /* speed up and slow down */
+    if (q.pace > .01 && d > 1) {
+      const step = q.speed * q.pace * dt;
+      const gx = q.o.position.x + dx / d * step, gz = q.o.position.z + dz / d * step;
       if (free(gx, q.o.position.z)) q.o.position.x = gx;
       if (free(q.o.position.x, gz)) q.o.position.z = gz;
     }
     if (d < 1.3) hp -= 18 * dt;
-
-    // Cross-fade the imported clips and let the idle gait settle into a restrained shuffle.
-    const runTarget = chasing ? Math.max(0, Math.min(1, (12.5 - d) / 7.5)) : 0;
-    q.runBlend += (runTarget - q.runBlend) * (1 - Math.exp(-dt * 4.8));
-    q.walk.setEffectiveWeight(1 - q.runBlend);
-    q.run.setEffectiveWeight(q.runBlend);
-    q.walk.setEffectiveTimeScale(chasing ? 1.02 : .16);
-    q.run.setEffectiveTimeScale(1.12);
-    q.mixer.update(dt * (q.stagger > 0 ? .32 : chasing ? 1.08 : .32));
-
-    // A short reach-and-lunge cycle makes close-range damage readable to the player.
-    if (d < 1.72 && q.attackCooldown <= 0 && q.stagger <= 0) {
-      q.attackTimer = .82;
-      q.attackCooldown = 1.65 + Math.random() * .55;
-    }
-    const attackU = q.attackTimer > 0 ? 1 - q.attackTimer / .82 : 0;
-    const attackPose = q.attackTimer > 0 ? Math.sin(Math.max(0, attackU) * Math.PI) : 0;
-    const idleSway = Math.sin(t * 1.55 + i * 1.9);
-    const stride = Math.sin(t * (chasing ? 8.4 : 2.1) + i * 1.4);
-    const hit = q.hitKick;
-    const b = q.bones;
-    if (b.spine) {
-      b.spine.rotation.x += (chasing ? -.1 : .015 * idleSway) - attackPose * .42 + hit * .18;
-      b.spine.rotation.z += idleSway * .018 + attackPose * .09;
-    }
-    if (b.midSpine) b.midSpine.rotation.x += attackPose * .16 + hit * .12;
-    if (b.head) {
-      b.head.rotation.x += .035 * Math.sin(t * 2.2 + i) + attackPose * .2 + hit * .34;
-      b.head.rotation.z += .025 * idleSway;
-    }
-    if (b.neck) b.neck.rotation.x += -attackPose * .13 + hit * .16;
-    if (b.leftArm) b.leftArm.rotation.z += -attackPose * .52 - hit * .42 + stride * .035;
-    if (b.rightArm) b.rightArm.rotation.z += attackPose * .52 + hit * .42 - stride * .035;
-    if (b.leftForeArm) b.leftForeArm.rotation.x += attackPose * .25 + hit * .24;
-    if (b.rightForeArm) b.rightForeArm.rotation.x += attackPose * .25 + hit * .24;
-    if (b.leftShoulder) b.leftShoulder.rotation.x += -attackPose * .12 + hit * .1;
-    if (b.rightShoulder) b.rightShoulder.rotation.x += -attackPose * .12 + hit * .1;
+    /* blend in a little run as they close, with both clips kept on the same footfall */
+    q.run01 += ((d < 6 ? .35 : 0) - q.run01) * ease(3);
+    q.walk.setEffectiveWeight(1 - q.run01); q.run.setEffectiveWeight(q.run01);
+    const W = q.walk.getClip().duration, U = q.run.getClip().duration;
+    /* step rate follows ground speed, to cut down foot sliding */
+    const stride = q.height * (.75 + .5 * q.run01);
+    const rate = .15 + Math.max(0, q.speed / stride * W - .15) * q.pace;
+    q.walk.timeScale = rate; q.run.timeScale = rate * U / W;
+    q.run.time = q.walk.time / W * U;
+    const phase = q.walk.time / W * Math.PI * 2;
+    q.o.rotation.z = Math.sin(phase) * .045 * q.pace;            /* lurching sway */
+    q.o.position.y = -Math.abs(Math.sin(phase)) * .025 * q.pace;
+    const attack = d < 1.6 ? Math.max(0, Math.sin(t * 5 + i)) : 0;
+    pose(q, dt, .1 * q.pace + .35 * attack - .6 * recoil, 0);
   });
   if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
   for (const q of notes) if (q.m.visible) {
@@ -1415,7 +1391,6 @@ function frame(now) {
     const b = bits[i];
     b.v.y -= 9 * dt; b.m.position.addScaledVector(b.v, dt);
     b.m.lookAt(b.m.position.x + b.v.x, b.m.position.y + b.v.y, b.m.position.z + b.v.z);
-    b.m.rotateZ((b.spin || 0) * dt);
     b.m.scale.setScalar(Math.min(1, b.l * 3));
     if ((b.l -= dt) < 0) { fx.remove(b.m); bits.splice(i, 1); }
   }
