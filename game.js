@@ -1076,7 +1076,7 @@ function release(){
 }
 
 function start(){
- audioInit();stopVoice();reset();
+ audioInit();stopVoice();reset();mapPinned=false;
  for(let id of ["menu","pauseScreen","endScreen",
  "recordScreen","settingsScreen","helpScreen"])hide(id);
  mode="playing";
@@ -1294,11 +1294,11 @@ function interact(){
   case "locker":
    hidden=true;activeLocker=o;
    player.noise=0;
-   if(monster.state==="chase"){
-    monster.state="search";
-    monster.target={x:player.x,y:player.y};
-    monster.timer=5;
-    monster.repath=0;
+   if(monster.active&&monster.state==="chase"&&dist(monster,o)<5&&lineClear(monster,o)){
+    setState("investigate",o,8);
+    monster.huntLocker=o;
+   }else if(monster.state==="chase"){
+    setState("search",player,5);
    }
    tone(135,.3,.1,"triangle",55);
    say("ADRIAN","Hold still. Don't make a sound.",3);
@@ -1452,6 +1452,7 @@ function setState(state,target,timer){
  monster.state=state;
  monster.target=target?{x:target.x,y:target.y}:null;
  monster.timer=timer;monster.repath=0;
+ monster.huntLocker=null;
  monster.path=[];
 }
 
@@ -1509,12 +1510,20 @@ function updateMonster(dt){
  if(m.wait>0)return;
 
  const sees=lineClear(m,player);
+ // Sight: forward cone. Torch makes you visible farther away, crouching nearer.
+ const sight=(player.torch?7.5:4)*(player.crouching?.65:1)*
+  (difficulty==="easy"?.75:difficulty==="hard"?1.2:1);
+ const inView=!hidden&&sees&&distance<sight&&
+  Math.abs(normalize(Math.atan2(player.y-m.y,player.x-m.x)-(m.face||0)))<1.05;
+ // Closer targets are noticed faster; awareness fades when sight is broken.
+ m.alert=clamp((m.alert||0)+(inView?dt*(.7+2*(1-distance/sight)):-dt*.6),0,1);
+ const spotted=inView&&m.alert>=1&&m.chaseCooldown<=0;
  const canHear=!hidden&&m.chaseCooldown<=0&&(
   (player.noise>.7&&distance<6.2)||
   (player.noise>.2&&distance<2.7&&sees)||
   (distance<1.3&&sees)||
   (sonarAge<.5&&distance<5)
- );
+ )||spotted;
 
  if(canHear&&m.state!=="retreat"){
   if(m.state!=="chase"){
@@ -1529,12 +1538,19 @@ function updateMonster(dt){
  }
 
  if(m.state==="chase"){
-  if(!hidden&&sees&&distance<5&&player.noise>.1){
+  if(spotted||(!hidden&&sees&&distance<5&&player.noise>.1)){
    m.target={x:player.x,y:player.y};m.timer=4.8;
   }
   if(m.timer<=0||hidden){
    setState("search",m.lastSeen||m,5);
   }
+ }
+
+ if(m.huntLocker&&hidden&&activeLocker===m.huntLocker&&dist(m,m.huntLocker)<.8){
+  m.huntLocker=null;hidden=false;activeLocker=null;
+  say("ADRIAN","It saw me get in!",3);
+  startBite("hand");
+  return;
  }
 
  if(m.state==="investigate"&&
@@ -1589,6 +1605,7 @@ function updateMonster(dt){
    let nx=m.x+dx/d*v,ny=m.y+dy/d*v;
    if(!wall(nx,m.y))m.x=nx;
    if(!wall(m.x,ny))m.y=ny;
+   m.face=Math.atan2(dy,dx);
   }
  }
 
@@ -3470,6 +3487,7 @@ document.addEventListener("keydown",e=>{
  }
 
  if(e.code==="Escape"&&!e.repeat){
+  if(!$("settingsScreen").classList.contains("hidden")){$("settingsBack").click();return}
   if(mode==="playing")pause();
   else if(mode==="paused")resume();
   return;
@@ -3507,6 +3525,10 @@ document.addEventListener("mousemove",e=>{
   player.a+=e.movementX*sensitivity;
   player.pitch=clamp(player.pitch-e.movementY*sensitivity*.55,-.3,.3);
  }
+});
+
+document.addEventListener("pointerlockchange",()=>{
+ if(!document.pointerLockElement&&mode==="playing")pause();
 });
 
 canvas.addEventListener("click",()=>{
@@ -3619,6 +3641,17 @@ $("settingsBack").onclick=()=>{
  hide("settingsScreen");show(previousScreen);
  applyVolume();
 };
+
+const SETTINGS=["volume","sensitivity","reduced","noflash","voice","difficulty"];
+const prop=el=>el.type==="checkbox"?"checked":"value";
+try{
+ const saved=JSON.parse(localStorage.getItem("deadSignalSettings"))||{};
+ for(const id of SETTINGS)if(id in saved)$(id)[prop($(id))]=saved[id];
+}catch(e){}
+for(const id of SETTINGS)$(id).addEventListener("change",()=>{
+ try{localStorage.setItem("deadSignalSettings",JSON.stringify(
+  Object.fromEntries(SETTINGS.map(k=>[k,$(k)[prop($(k))]]))));}catch(e){}
+});
 
 window.addEventListener("blur",()=>{
  keys={};joystick={x:0,y:0};
