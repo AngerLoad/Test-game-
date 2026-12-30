@@ -85,7 +85,9 @@ const windows = [];
 
 /* ---------- city plan ---------- */
 const END = -140;                       /* far end of the main street */
-const LZ = -156;                        /* lighthouse centre */
+const LZ = -178;                        /* lighthouse centre */
+const RZ = -156;                        /* roundabout centre */
+const COAST = LZ - 14, PIER = 60;       /* the sea starts here; how far the pier runs out */
 const CROSS = [3, 8, 13];               /* building slots left empty to make cross streets */
 const CROSS_Z = CROSS.map(i => -i * 8 - 1);
 const inGap = z => CROSS_Z.some(c => Math.abs(z - c) < 5);
@@ -93,7 +95,8 @@ const WALK = [                          /* [minX, maxX, minZ, maxZ] */
   [-4.6, 4.6, END - 2, 2],                                   /* main street */
   [-17.4, -12.6, LZ, 2], [12.6, 17.4, LZ, 2],                /* back streets */
   ...CROSS_Z.map(z => [-17.4, 17.4, z - 3.8, z + 3.8]),      /* cross streets */
-  [-17.4, 17.4, LZ - 14, END - .4]                           /* lighthouse plaza */
+  [-17.4, 17.4, COAST + .9, END - .4],                       /* lighthouse plaza */
+  [-1.8, 1.8, COAST - PIER, COAST + 2]                       /* pier */
 ];
 const solids = [];                      /* things inside the walkable area that block */
 const solid = (x, z, w, d) => { const q = { x, z, w: w / 2 + .3, d: d / 2 + .3, on: true }; solids.push(q); return q; };
@@ -305,12 +308,11 @@ for (const s of [-1, 1]) for (let i = 0; i < 18; i++) {
 /* close off the outer row behind the cross streets and around the plaza */
 for (const s of [-1, 1]) {
   for (const z of CROSS_Z) block(walls[1], s * 21, 5, z, 6, 10, 8.7);
-  for (let z = END - 8; z > LZ - 20; z -= 8) { const h = between(8, 14); block(walls[(rnd() * 3) | 0], s * 21, h / 2, z, 6, h, 8); facade(s, z, 7.3, h, s * 18); }
+  for (let z = END - 8; z > LZ - 12; z -= 8) { const h = between(8, 14); block(walls[(rnd() * 3) | 0], s * 21, h / 2, z, 6, h, 8); facade(s, z, 7.3, h, s * 18); }
 }
-for (let x = -16; x <= 16; x += 8) block(walls[(rnd() * 3) | 0], x, 4, LZ - 18, 8, 8, 6);
 /* distant skyline */
 for (let i = 0; i < (low ? 110 : 240); i++) {
-  const s = rnd() < .5 ? -1 : 1, x = s * between(30, 68), z = between(-220, 15), h = between(10, 42), w = between(3, 8);
+  const s = rnd() < .5 ? -1 : 1, x = s * between(30, 68), z = between(COAST + 6, 15), h = between(10, 42), w = between(3, 8);
   block(walls[1], x, h / 2, z, w, h, w);
   for (let k = 0; k < 9; k++) if (rnd() < .6)
     block(glow, x - s * (w / 2 + .03), between(3, h - 1), z + between(-.4, .4) * w, .05, .5, .35, 0, hdr(lights[(rnd() * 3) | 0][0], 1.4).multiplyScalar(r2() < .08 ? .5 : .015));
@@ -475,7 +477,7 @@ S.add(new T.HemisphereLight(0x7d857a, 0x0c0806, .16));
 const moon = new T.DirectionalLight(0x9aa590, .22); moon.position.set(-4, 14, 8); S.add(moon);
 
 /* ---------- 3. planar reflections: mirror under wet, puddled asphalt ---------- */
-const floorGeo = new T.PlaneGeometry(60, 210);
+const floorGeo = new T.PlaneGeometry(60, 20 - COAST);
 const res = low ? 512 : 1024;
 const mirror = new T.Reflector(floorGeo, {
   textureWidth: res, textureHeight: res, clipBias: .003,
@@ -496,7 +498,7 @@ const mirror = new T.Reflector(floorGeo, {
 });
 mirror.getRenderTarget().texture.type = T.HalfFloatType; /* keep bright lights bright in reflections */
 mirror.rotation.x = -Math.PI / 2;
-mirror.position.z = -85;
+mirror.position.z = (20 + COAST) / 2;
 S.add(mirror);
 const puddle = fbm(256, 5, 4);
 const wetMask = texture(paint(256, (x, y, i) => {
@@ -508,7 +510,7 @@ wetMask.repeat.set(3, 10);
 for (const t of [asphalt.map, asphalt.normalMap, asphalt.roughnessMap]) t.repeat.set(15, 53);
 const road = new T.Mesh(floorGeo, pbr(asphalt, 0x6a6e74, .9, .1, { alphaMap: wetMask, transparent: true, normalScale: new T.Vector2(.45, .45) }));
 road.rotation.x = -Math.PI / 2;
-road.position.set(0, .012, -85);
+road.position.set(0, .012, (20 + COAST) / 2);
 S.add(road);
 /* In three r128 alphaMap shares the main UVs, so give it its own repeat in the shader */
 road.material.onBeforeCompile = sh => {
@@ -548,7 +550,7 @@ const ghosts = [
   { x: 2, z: -70, height: 1.8, tint: 0x9c7c74, rimColor: 0xa8403a, speed: 1.45 },
   { x: -15, z: -99, height: 2, tint: 0x808a74, rimColor: 0x93a0a8, speed: 1 },
   { x: 15, z: -102, height: 1.85, tint: 0x9a9c8c, rimColor: 0x8fa890, speed: 1.2 },
-  { x: 7, z: -148, height: 2.2, tint: 0x9c7c74, rimColor: 0xa8403a, speed: 1.3 }
+  { x: 11, z: -172, height: 2.2, tint: 0x9c7c74, rimColor: 0xa8403a, speed: 1.3 }
 ].map((z, index) => {
   const o = fit('zombie', z.height, 'y', T.SkeletonUtils.clone(models.zombie.scene)), model = o.children[0], skins = [];
   model.traverse(n => {
@@ -770,7 +772,7 @@ S.children.filter(o => o.isGroup && o.children[0] && (o.children[0] === models.m
   .forEach(o => { rot(o, 0x6b5c50); wrecks.push({ x: o.position.x, z: o.position.z }); });
 [['muscle', -3.9, -10, .5, 0x5a3b28], ['police', 3.9, -14, -.3, 0x55544c], ['muscle', -4, -37, 2.8, 0x3c3a34], ['police', 3.9, -48, .7, 0x6a4330],
  ['muscle', 4, -66, 3.4, 0x4a4238], ['police', -3.9, -75, -.6, 0x3f4a44], ['muscle', 3.8, -83, 1.1, 0x52301f], ['police', -3.9, -104, .4, 0x55544c], ['muscle', 3.9, -121, 2.6, 0x3c3a34],
- ['muscle', -15.8, -33, .2, 0x6a4330], ['police', 15.8, -122, -.4, 0x3f4a44], ['police', -9, -151, 1.9, 0x52301f], ['muscle', 10, -163, .9, 0x5a3b28]].forEach(([name, x, z, turn, tone], i) => {
+ ['muscle', -15.8, -33, .2, 0x6a4330], ['police', 15.8, -122, -.4, 0x3f4a44], ['police', -14, -149, .5, 0x52301f], ['muscle', 14, -167, -.4, 0x5a3b28]].forEach(([name, x, z, turn, tone], i) => {
   const holder = fit(name, 4.1, 'long', models[name].scene.clone(true));
   rot(holder, tone);
   holder.rotation.set(0, turn, i % 3 === 0 ? .09 : 0);
@@ -781,6 +783,114 @@ S.children.filter(o => o.isGroup && o.children[0] && (o.children[0] === models.m
 });
 
 wrecks.forEach(c => solid(c.x, c.z, 1.7, 3.6));
+
+/* ---------- roundabout ---------- */
+const RING = 7.8;
+const paintY = new T.MeshBasicMaterial({ color: 0x9a7a22 }), paintW = new T.MeshBasicMaterial({ color: 0x8f948c });
+const flat = (r0, r1, a0, len, m) => {
+  const q = new T.Mesh(new T.RingGeometry(r0, r1, 48, 1, a0, len), m);
+  q.rotation.x = -Math.PI / 2; q.position.set(0, .03, RZ); S.add(q);
+};
+flat(4.75, 4.95, 0, Math.PI * 2, paintY);
+flat(10.8, 11, 0, Math.PI * 2, paintW);
+for (let i = 0; i < 24; i++) flat(RING - .08, RING + .08, i * Math.PI / 12, .13, paintW);
+cyl(4.5, 4.5, .35, stone, 0, .17, RZ);                       /* island */
+cyl(4.1, 4.1, .1, deadGrass, 0, .38, RZ);
+for (let i = 0; i < 16; i++) {                               /* black and yellow kerb */
+  const a = i * Math.PI / 8;
+  box(.9, .38, .2, i % 2 ? paintY : rubber, Math.sin(a) * 4.5, .19, RZ + Math.cos(a) * 4.5).rotation.y = a;
+}
+box(1.5, .7, 1.5, stone, 0, .75, RZ);                        /* stopped clock in the middle */
+box(.6, 3.4, .6, iron, 0, 2.6, RZ);
+box(1.7, 1.7, .5, iron, 0, 5, RZ);
+[[0, 1], [0, -1]].forEach(([, d]) => {
+  const f = new T.Mesh(plane, clockFace(3, 17)); f.position.set(0, 5, RZ + d * .27); f.scale.set(1.5, 1.5, 1);
+  f.rotation.y = d > 0 ? 0 : Math.PI; S.add(f);
+});
+solid(0, RZ, 6.4, 6.4); solid(0, RZ, 8.4, 4.4); solid(0, RZ, 4.4, 8.4);
+const amber = new T.MeshBasicMaterial();
+for (const [x, z] of [[-11.5, -145], [11.5, -145], [-11.5, -168], [11.5, -168]]) {   /* blinking traffic lights */
+  tube(iron, x, 1.6, z, .09, 3.2);
+  block(iron, x, 3.5, z, .38, .95, .38);
+  box(.2, .2, .42, amber, x, 3.5, z);
+  solid(x, z, .2, .2);
+}
+flush();
+/* driverless cars that still go round, and stop when you stand in the way */
+const lamp_ = new T.MeshBasicMaterial({ color: hdr(0xfff1c8, 4) }), tail = new T.MeshBasicMaterial({ color: hdr(0xff1a10, 3) });
+const traffic = [['muscle', 0], ['police', 2.1], ['muscle', 4.2]].map(([name, a]) => {
+  const body = fit(name, 4.1, 'long', models[name].scene.clone(true));
+  const dim = new T.Box3().setFromObject(body).getSize(new T.Vector3());
+  if (dim.x > dim.z) body.rotation.y = Math.PI / 2;
+  const g = new T.Group(); g.add(body);
+  for (const x of [-.6, .6]) { box(.28, .14, .08, lamp_, x, .7, 2.06, g); box(.28, .12, .08, tail, x, .75, -2.06, g); }
+  S.add(g);
+  return { g, a, q: solid(0, RZ, 2, 2) };
+});
+function drive(dt, p) {
+  for (const c of traffic) {
+    const ahead = c.a + .4;
+    const blocked = Math.hypot(p.x - Math.sin(ahead) * RING, p.z - RZ - Math.cos(ahead) * RING) < 2.6 ||
+      Math.hypot(p.x - c.g.position.x, p.z - c.g.position.z) < 2.4;
+    if (!blocked) c.a += dt * .32;
+    c.g.position.set(Math.sin(c.a) * RING, 0, RZ + Math.cos(c.a) * RING);
+    c.g.rotation.y = c.a + Math.PI / 2;
+    c.q.x = c.g.position.x; c.q.z = c.g.position.z;
+  }
+  amber.color.set(0xffa010).multiplyScalar(Math.sin(t * 4) > 0 ? 4 : .15);
+}
+
+/* ---------- the sea ---------- */
+const sea = new T.Mesh(new T.PlaneGeometry(900, 600), new T.ShaderMaterial({
+  uniforms: { time: { value: 0 } },
+  vertexShader: 'varying vec3 w; void main(){ vec4 q = modelMatrix * vec4(position,1.); w = q.xyz; gl_Position = projectionMatrix * viewMatrix * q; }',
+  fragmentShader: `uniform float time; varying vec3 w;
+    void main(){
+      vec3 v = cameraPosition - w;
+      float dist = length(v); v /= dist;
+      vec2 p = w.xz, g = vec2(0.);
+      /* slopes of six crossing swells; small ones fade with distance so they do not shimmer */
+      for(int i=0;i<6;i++){
+        float fi = float(i), a = fi*2.4 + .7, f = .22*pow(1.55, fi);
+        vec2 d = vec2(cos(a), sin(a));
+        g += d * cos(dot(d,p)*f + time*(.7+fi*.33)) * .09 * exp(-dist*f*.012);
+      }
+      vec3 n = normalize(vec3(-g.x, 1., -g.y));
+      vec3 r = reflect(-v, n);
+      float fres = .04 + .96*pow(1. - max(dot(n,v), 0.), 5.);
+      vec3 col = mix(vec3(.004,.016,.02), vec3(.055,.085,.09), fres);
+      float m = max(dot(r, normalize(vec3(-.16,.34,-1.))), 0.);
+      col += vec3(.9,.42,.2) * (pow(m, 90.)*.9 + pow(m, 14.)*.12);        /* moon path */
+      float foam = smoothstep(.13, .2, length(g)) * exp(-dist*.02);
+      col += vec3(.045,.058,.06) * foam;
+      col = mix(col, vec3(.028,.031,.026), smoothstep(60., 250., dist));  /* melt into the horizon */
+      gl_FragColor = vec4(col, 1.);
+    }`
+}));
+sea.rotation.x = -Math.PI / 2;
+sea.position.set(0, -.45, COAST - 300);
+S.add(sea);
+/* sea wall, railing with a gap for the pier */
+for (const s of [-1, 1]) {
+  block(stone, s * 26, -.2, COAST, 48, .9, 1);
+  for (let x = 2.2; x <= 18; x += 1.6) block(iron, s * x, .75, COAST + .3, .09, 1, .09);
+  block(iron, s * 10.1, 1.25, COAST + .3, 15.9, .08, .08);
+}
+/* the long wooden pier */
+const plank = new T.MeshStandardMaterial({ color: 0x3b2a1b, roughness: 1 });
+for (let z = COAST; z > COAST - PIER; z -= .5) block(plank, 0, -.04, z - .25, 4.2, .1, .44, (r2() - .5) * .03);
+for (const s of [-1, 1]) {
+  for (let z = COAST - 2; z >= COAST - PIER; z -= 4) { tube(plank, s * 2, -.3, z, .16, 1.5); block(iron, s * 2, .75, z, .1, .7, .1); }
+  block(iron, s * 2, 1.1, COAST - PIER / 2, .07, .07, PIER);
+}
+block(iron, 0, 1.1, COAST - PIER, 4, .07, .07);
+/* a lantern at the end, and buoys blinking far out */
+const lantern = new T.MeshBasicMaterial({ color: hdr(0xffc27a, 5) });
+tube(iron, 1.6, 1.2, COAST - PIER + .5, .07, 2.4);
+box(.3, .35, .3, lantern, 1.6, 2.5, COAST - PIER + .5);
+const buoyMat = new T.MeshBasicMaterial({ color: hdr(0xff2a1c, 5), fog: false });
+for (const [x, z] of [[-18, -40], [24, -85], [-40, -130], [9, -175]]) box(.5, .5, .5, buoyMat, x, .1, COAST + z);
+flush();
 
 /* a tipped wheelchair wheel still turning, and a child's bear left in the road */
 const chair = new T.Group();
@@ -933,7 +1043,7 @@ const vol = new T.ShaderPass(new T.ShaderMaterial({
         }
         vec2 q = p.xz*.22 + vec2(time*.07, time*.11);
         float swirl = .5 + .5*sin(q.x*3. + sin(q.y*2.3 + time*.2)*1.8) * sin(q.y*2.7 + sin(q.x*1.9)*1.6);
-        murk += exp(-max(p.y, 0.)*1.5) * swirl * swirl * stepLen * .075;
+        murk += smoothstep(${COAST}.-6., ${COAST}.+4., p.z) * exp(-max(p.y, 0.)*1.5) * swirl * swirl * stepLen * .075;
         t += stepLen;
       }
       /* rotating lighthouse beam: closest distance between the view ray and the beam */
@@ -1066,7 +1176,7 @@ shoot = () => {
     if (++boardHits === boards.length) { east.lock.on = false; S.remove(boardTarget); msg = 'The boards give way. The east side is open.'; }
     else msg = `The boards splinter. ${boards.length - boardHits} left.`;
     until = t + 3;
-  } else if (hit.object === road) {
+  } else if (hit.object === road || hit.object === sea) {
     burst(hit.point, splash, 22, 3.5); ring(hit.point, 0x6fb8cc, .6);
   } else {
     burst(hit.point, spark, 26, 5); flashAt(hit.point, 0xffa040, 3);
@@ -1181,6 +1291,9 @@ function frame(now) {
   hud.textContent = `The Upper City · Notes ${got}/3 · Key ${hasKey ? 'yes' : 'no'} · Power ${powered ? 'on' : 'off'} · Identity ${hp | 0}%${t < until ? ' — ' + msg : ''}`;
 
   haunt(dt, p);
+  drive(dt, p);
+  sea.material.uniforms.time.value = t;
+  buoyMat.color.set(0xff2a1c).multiplyScalar(t % 2 < .3 ? 6 : .3);
   mirror.material.uniforms.time.value = t;
   C.updateMatrixWorld();
   const u = vol.material.uniforms;
@@ -1200,7 +1313,7 @@ function frame(now) {
 R.shadowMap.enabled = !low;
 R.shadowMap.type = T.PCFSoftShadowMap;
 S.traverse(n => {
-  if (!n.isMesh || n === sky || n === mirror || n.material.transparent || n.material.isMeshBasicMaterial) return;
+  if (!n.isMesh || n === sky || n === mirror || n === sea || n.material.transparent || n.material.isMeshBasicMaterial) return;
   n.castShadow = n.receiveShadow = true;
 });
 road.receiveShadow = true;
