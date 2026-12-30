@@ -1,4 +1,3 @@
-
 (()=>{
 "use strict";
 
@@ -3261,7 +3260,7 @@ function drawMonster(distance,sonar,faint){
  const light=clamp((player.torch&&player.battery>0?1.35:.75)-distance*.09,.25,1.3);
 
  const list=[];
- for(const {p,colour} of buildListener(gait*(hunting?8:11),open,Math.sin(time*(hunting?7:2.5))*9)){
+ for(const {p,colour} of buildAlien(time*(hunting?14:6),gait*(hunting?8:11),Math.max(0,open))){
   const q=p.map(place);
   if(q.includes(null))continue;
   const f=(q[0].f+q[1].f+q[2].f)/3,sx=(q[0].x+q[1].x+q[2].x)/3|0;
@@ -5069,7 +5068,7 @@ function poseListener(){
  if(distance<2.5)heading+=normalize(Math.atan2(player.y-monster.y,player.x-monster.x)-heading)*.2;
  const hunting=monster.state==="chase";
  const open=bite||distance<1.25?.55+Math.sin(time*12)*.45:hunting?.4:.08+Math.max(0,Math.sin(time*2))*.1;
- listenerMesh(beast,gait*(hunting?8:11),open,Math.sin(time*(hunting?7:2.5))*9,.5+.5*Math.sin(time*(hunting?11:3)));
+ alienMesh(beast,time*(hunting?14:6),gait*(hunting?8:11),Math.max(0,open));
  upload(0,beast);
  const k=.9/500,fx=Math.cos(heading),fy=Math.sin(heading);
  // Model axes: x side, y up, z front.
