@@ -1,4 +1,4 @@
-/* THE UPPER CITY — street level above the Undercity.
+/* THE UPPER CITY — the abandoned, post-apocalyptic street above the Undercity.
    1 procedural instancing   2 PBR textures        3 planar reflections
    4 emissive bloom          5 volumetric light    6 colour grading          */
 (() => {
@@ -12,7 +12,8 @@ root.innerHTML = '<div style="position:absolute;top:14px;left:16px;right:16px;te
   '<div style="position:absolute;left:50%;top:50%;margin:-3px;width:6px;height:6px;border-radius:3px;background:#ffd58a;z-index:1"></div>';
 document.body.append(root);
 const [hud, pad] = root.children, keys = {};
-let done = false, shoot = () => {};
+let done = false, shoot = () => {}, wake = () => {}, press = () => {};
+root.addEventListener('pointerdown', () => wake());
 
 function onKey(e) {
   if (done) return;
@@ -20,6 +21,7 @@ function onKey(e) {
   e.preventDefault();
   const k = e.key.toLowerCase();
   keys[k] = e.type === 'keydown';
+  if (e.type === 'keydown') { wake(); if (!e.repeat) press(k); }
   if (k === ' ' && e.type === 'keydown' && !e.repeat) shoot();
 }
 addEventListener('keydown', onKey, true);
@@ -66,8 +68,8 @@ const R = new T.WebGLRenderer({ antialias: false, powerPreference: 'high-perform
 R.setPixelRatio(Math.min(devicePixelRatio, low ? 1 : 1.5));
 root.prepend(R.domElement);
 const S = new T.Scene(), C = new T.PerspectiveCamera(68, 1, .1, 260);
-S.background = new T.Color(0x0a141d);
-S.fog = new T.FogExp2(0x0a141d, .017);
+S.background = new T.Color(0x151715);
+S.fog = new T.FogExp2(0x151715, .056);
 C.rotation.order = 'YXZ';
 S.add(C);
 
@@ -75,6 +77,11 @@ S.add(C);
 let seed = 3000;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const between = (a, b) => a + rnd() * (b - a);
+/* horror details use their own sequence, so no building moves */
+let seed2 = 666;
+const r2 = () => (seed2 = (seed2 * 16807) % 2147483647) / 2147483647;
+const b2 = (a, b) => a + r2() * (b - a);
+const windows = [];
 
 /* ---------- 2. PBR textures (albedo, normal, roughness), generated in code ---------- */
 function canvas(w, h, draw) {
@@ -238,7 +245,10 @@ function facade(s, z, depth, h) {
     for (let c = 0; c < cols; c++) {
       const wz = z + (c - (cols - 1) / 2) * 1.55, on = rnd() < .24;
       const [hex, k] = lights[rnd() < .72 ? (rnd() < .7 ? 0 : 1) : (rnd() < .5 ? 2 : 3)];
-      block(on ? glow : glass, face - s * .02, y, wz, .08, 1.35, .9, 0, on ? hdr(hex, k * between(.5, 1.1)) : null);
+      const colour = on ? hdr(hex, k * between(.5, 1.1)) : null, alive = on && r2() < .2;
+      if (alive) colour.lerp(new T.Color(0xc9a24a), .6).multiplyScalar(.6);
+      block(alive ? glow : glass, face - s * .02, y, wz, .08, 1.35, .9, 0, alive ? colour : null);
+      windows.push({ s, x: face, y, z: wz, lit: alive });
       block(iron, face - s * .08, y, wz, .05, 1.35, .05);          /* mullions */
       block(iron, face - s * .08, y + .1, wz, .05, .05, .9);
       block(stone, face - s * .12, y - .75, wz, .3, .1, 1.1);      /* sill */
@@ -250,7 +260,7 @@ function facade(s, z, depth, h) {
   block(glass, face - s * .03, 1.35, z - depth * .14, .08, 2.1, depth * .52);
   for (let k = -2; k <= 2; k++) block(iron, face - s * .08, 1.35, z - depth * .14 + k * depth * .13, .08, 2.2, .07);
   block(rnd() < .5 ? rust : iron, face - s * .5, 2.65, z - depth * .14, 1.05, .09, depth * .56);
-  block(glow, face - s * .04, 2.45, z - depth * .14, .06, .07, depth * .5, 0, hdr(rnd() < .5 ? 0x45e0ff : 0xffa24a, 2.2));
+  block(glow, face - s * .04, 2.45, z - depth * .14, .06, .07, depth * .5, 0, hdr(rnd() < .5 ? 0x45e0ff : 0xffa24a, 2.2).multiplyScalar(r2() < .15 ? .4 : .02));
   block(rust, face - s * .05, 1.15, z + depth * .3, .1, 2.3, 1.2);
 }
 
@@ -275,7 +285,7 @@ for (let i = 0; i < (low ? 110 : 240); i++) {
   const s = rnd() < .5 ? -1 : 1, x = s * between(15, 55), z = between(-150, 15), h = between(10, 42), w = between(3, 8);
   block(walls[1], x, h / 2, z, w, h, w);
   for (let k = 0; k < 9; k++) if (rnd() < .6)
-    block(glow, x - s * (w / 2 + .03), between(3, h - 1), z + between(-.4, .4) * w, .05, .5, .35, 0, hdr(lights[(rnd() * 3) | 0][0], 1.4));
+    block(glow, x - s * (w / 2 + .03), between(3, h - 1), z + between(-.4, .4) * w, .05, .5, .35, 0, hdr(lights[(rnd() * 3) | 0][0], 1.4).multiplyScalar(r2() < .08 ? .5 : .015));
 }
 /* kerbs, bins, crates, litter, overhead cables */
 for (const s of [-1, 1]) {
@@ -300,18 +310,20 @@ for (let z = -9; z > -90; z -= 9) for (let k = -6; k < 6; k++) {
 
 /* ---------- street lamps ---------- */
 const bulb = new T.MeshBasicMaterial({ color: hdr(0xffc27a, 5) }), ball = new T.SphereGeometry(.17, 14, 10);
-const lampPos = [];
+const lampPos = [], lamps = [];
 for (let i = 0; i < 7; i++) {
   const s = i % 2 ? 1 : -1, z = -i * 11 - 7, x = s * 4.6;
   tube(iron, x, 2.2, z, .09, 4.4);
   tube(iron, x, 4.58, z, .26, .24);
-  const b = new T.Mesh(ball, bulb); b.position.set(x, 4.3, z); S.add(b);
+  const b = new T.Mesh(ball, bulb.clone()); b.position.set(x, 4.3, z); S.add(b);
   const l = new T.PointLight(0xffa85a, 1.7, 14, 2); l.position.set(x - s * .4, 4.1, z); S.add(l);
   lampPos.push(new T.Vector3(x, 4.3, z));
+  lamps.push({ bulb: b.material, base: bulb.color, light: l, dead: i === 3, nervous: i === 1 || i === 4 || i === 6, level: 1 });
 }
 flush();
 
 /* ---------- neon signs ---------- */
+const signs = [];
 function sign(text, color, x, y, z, vertical) {
   const n = [...text].length;
   const c = canvas(vertical ? 96 : 80 * n, vertical ? 80 * n : 96, (g, w, h) => {
@@ -326,6 +338,7 @@ function sign(text, color, x, y, z, vertical) {
     { map: texture(c, true), color: hdr(color, 3), transparent: true, side: T.DoubleSide, depthWrite: false }));
   m.position.set(x, y, z);
   S.add(m);
+  signs.push({ mat: m.material, base: m.material.color.clone().lerp(new T.Color(1.2, 1.1, .9), .35), seed: signs.length * 7.3 });
   return m;
 }
 sign('HOTEL', 0xff4038, 5.1, 6.2, -30, true);
@@ -334,9 +347,9 @@ sign('RADIO', 0xff3fa8, -5.1, 6, -52, true);
 sign('CLOCKS', 0xffb52e, 5.1, 4.8, -63, true);
 sign('NOODLES', 0x46ffa0, -5.85, 3.55, -35, false).rotation.y = Math.PI / 2;
 sign('3000 M', 0x2fe6ff, 5.85, 3.55, -12, false).rotation.y = -Math.PI / 2;
-const red = new T.PointLight(0xff3a30, 2.2, 15, 2); red.position.set(4.4, 5, -30); S.add(red);
-const blue = new T.PointLight(0x2fd6ff, 1.8, 14, 2); blue.position.set(-4.4, 4.6, -17); S.add(blue);
-const pink = new T.PointLight(0xff3fa8, 1.6, 14, 2); pink.position.set(-4.4, 5.4, -52); S.add(pink);
+const red = new T.PointLight(0xff2a1c, 1.1, 13, 2); red.position.set(4.4, 5, -30); S.add(red);
+const blue = new T.PointLight(0x6f9a88, .7, 12, 2); blue.position.set(-4.4, 4.6, -17); S.add(blue);
+const pink = new T.PointLight(0x9a2a30, .8, 12, 2); pink.position.set(-4.4, 5.4, -52); S.add(pink);
 
 /* ---------- car, lighthouse ---------- */
 const box = (w, h, d, m, x, y, z, p = S) => { const o = new T.Mesh(new T.BoxGeometry(w, h, d), m); o.position.set(x, y, z); p.add(o); return o; };
@@ -383,13 +396,13 @@ cyl(2, 3.15, 17.8, towerMat, 0, 13.1, -96);
 for (const a of [-1, 1]) {
   box(1.9, 4.2, .5, towerMat, a * 2.15, 2.1, -92);          /* front wall beside the doorway */
   box(.5, 4.2, 6.5, towerMat, a * 3.1, 2.1, -95);           /* side walls */
-  box(.14, 3.2, .1, new T.MeshBasicMaterial({ color: hdr(0x45e0ff, 1.5) }), a * 1.3, 1.6, -91.7);
+  box(.14, 3.2, .1, new T.MeshBasicMaterial({ color: hdr(0xc0261c, 1.6) }), a * 1.3, 1.6, -91.7);
 }
 box(2.4, 1, .5, towerMat, 0, 3.7, -92);                     /* above the door */
 box(6.7, 4.2, .5, towerMat, 0, 2.1, -98.2);                 /* back wall */
 box(6.7, .4, 6.9, capMat, 0, 4.35, -95);                    /* ceiling */
 box(5.7, .06, 6.2, capMat, 0, .03, -95.1);                  /* dry floor */
-box(2.6, .12, .1, new T.MeshBasicMaterial({ color: hdr(0x45e0ff, 1.5) }), 0, 3.3, -91.7);
+box(2.6, .12, .1, new T.MeshBasicMaterial({ color: hdr(0xc0261c, 1.6) }), 0, 3.3, -91.7);
 const doors = [-1, 1].map(a => box(1.2, 3.2, .18, capMat, a * .6, 1.6, -92));
 const liftGlow = new T.MeshBasicMaterial({ color: hdr(0xffc27a, 1.4) });
 box(1.8, .04, .12, liftGlow, 0, .08, -94.6); box(1.8, .04, .12, liftGlow, 0, .08, -96.4);
@@ -397,15 +410,15 @@ box(.12, .04, 1.8, liftGlow, -.9, .08, -95.5); box(.12, .04, 1.8, liftGlow, .9, 
 box(1.4, 2.6, .08, liftGlow, 0, 1.6, -97.9);
 const liftLight = new T.PointLight(0xffc27a, 1.8, 9, 2); liftLight.position.set(0, 3.4, -95.5); S.add(liftLight);
 const fade = document.createElement('div');
-fade.style.cssText = 'position:absolute;inset:0;background:#fff3dc;opacity:0;pointer-events:none;z-index:2';
+fade.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:2';
 root.append(fade);
 let doorOpen = 0, ride = 0;
 cyl(2.6, 2.6, .5, capMat, 0, 22, -96);
 cyl(1.3, 1.3, 2, new T.MeshBasicMaterial({ color: hdr(0xdff6ff, 3), fog: false }), 0, 23.3, -96);
 cyl(0, 1.8, 1.6, capMat, 0, 25.1, -96);
 
-S.add(new T.HemisphereLight(0x6f93b0, 0x120d0b, .2));
-const moon = new T.DirectionalLight(0x7fa8d0, .35); moon.position.set(-4, 14, 8); S.add(moon);
+S.add(new T.HemisphereLight(0x7d857a, 0x0c0806, .16));
+const moon = new T.DirectionalLight(0x9aa590, .22); moon.position.set(-4, 14, 8); S.add(moon);
 
 /* ---------- 3. planar reflections: mirror under wet, puddled asphalt ---------- */
 const floorGeo = new T.PlaneGeometry(40, 150);
@@ -423,7 +436,7 @@ const mirror = new T.Reflector(floorGeo, {
         vec2 ripple = vec2(sin(wp.z*7.+time*3.)+sin(wp.x*11.-time*2.3), sin(wp.x*8.+time*2.7)+sin(wp.z*13.+time*1.9)) * .0012;
         vec3 sum = vec3(0.);
         for(int i=-3;i<=3;i++) sum += texture2D(tDiffuse, uv + ripple + vec2(0., float(i)*.0025)).rgb * (4.-abs(float(i)));
-        gl_FragColor = vec4(sum/16., 1.);
+        gl_FragColor = vec4(sum/16. * vec3(.55,.5,.42), 1.);
       }`
   }
 });
@@ -433,7 +446,7 @@ mirror.position.z = -55;
 S.add(mirror);
 const puddle = fbm(256, 5, 4);
 const wetMask = texture(paint(256, (x, y, i) => {
-  const t = Math.max(0, Math.min(1, (puddle[i] - .53) / .09));
+  const t = Math.max(0, Math.min(1, (puddle[i] - .6) / .09));
   const v = (.96 - .84 * t) * 255;             /* dry 96% opaque, puddle 12% */
   return [v, v, v];
 }));
@@ -466,19 +479,19 @@ function zombieMaterial(base, tint, rimColor) {
     Object.assign(sh.uniforms, u);
     sh.fragmentShader = 'uniform vec3 rimColor; uniform float flash, dissolve;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
       float fres = pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 4.);
-      gl_FragColor.rgb += rimColor * fres * .9 + vec3(1.6, 2.2, 1.2) * flash;
+      gl_FragColor.rgb += rimColor * fres * .4 + vec3(1.6, 2.2, 1.2) * flash;
       if (dissolve > 0.) {
         float grain = fract(sin(dot(floor(vUv * 150.), vec2(12.9898, 78.233))) * 43758.5453);
         if (grain < dissolve) discard;
-        if (grain < dissolve + .12) gl_FragColor.rgb = rimColor * 6.;
+        if (grain < dissolve + .12) gl_FragColor.rgb = vec3(.9, .12, .03);
       }`);
   };
   return { m, u };
 }
 const ghosts = [
-  { x: 1, z: -30, height: 1.9, tint: 0xffffff, rimColor: 0x55ff99, speed: 1.1 },
-  { x: -2, z: -48, height: 2.1, tint: 0xc9d8b8, rimColor: 0x45d8ff, speed: .9 },
-  { x: 2, z: -70, height: 1.8, tint: 0xe0c4c4, rimColor: 0xff5560, speed: 1.45 }
+  { x: 1, z: -30, height: 1.9, tint: 0x9a9c8c, rimColor: 0x8fa890, speed: 1.1 },
+  { x: -2, z: -48, height: 2.1, tint: 0x808a74, rimColor: 0x93a0a8, speed: .9 },
+  { x: 2, z: -70, height: 1.8, tint: 0x9c7c74, rimColor: 0xa8403a, speed: 1.45 }
 ].map((z, index) => {
   const o = fit('zombie', z.height, 'y', T.SkeletonUtils.clone(models.zombie.scene)), model = o.children[0], skins = [];
   model.traverse(n => {
@@ -510,13 +523,317 @@ const muzzle = new T.PointLight(0xffc070, 0, 9); muzzle.position.set(.28, -.2, -
 const drops = low ? 1200 : 2600, rp = new Float32Array(drops * 6);
 for (let i = 0; i < drops; i++) {
   const x = between(-12, 12), y = between(0, 14), z = between(-15, 15);
-  rp.set([x, y, z, x, y + .28, z], i * 6);
+  rp.set([x, y, z, x + .025, y + .02, z + .015], i * 6);
 }
 const rainGeo = new T.BufferGeometry();
 rainGeo.setAttribute('position', new T.BufferAttribute(rp, 3));
-const rain = new T.LineSegments(rainGeo, new T.LineBasicMaterial({ color: 0x9fc4cc, transparent: true, opacity: .28, depthWrite: false }));
+const rain = new T.LineSegments(rainGeo, new T.LineBasicMaterial({ color: 0xb8b0a4, transparent: true, opacity: .55, depthWrite: false }));
 rain.frustumCulled = false;
 S.add(rain);
+
+/* ---------- the abandoned nightmare: sky, ruin, wrecks, dead growth ---------- */
+const sky = new T.Mesh(new T.SphereGeometry(200, 32, 18), new T.ShaderMaterial({
+  side: T.BackSide, depthWrite: false, uniforms: { time: { value: 0 } },
+  vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+  fragmentShader: `uniform float time; varying vec3 d;
+    float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+    float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+      return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
+    void main(){
+      vec2 p = d.xz / max(d.y+.18, .1) * 1.6 + time*.012;
+      float c = n(p)*.55 + n(p*2.3)*.3 + n(p*5.1)*.15;
+      float up = clamp(d.y*2.2, 0., 1.);
+      vec3 col = mix(vec3(.028,.031,.026), mix(vec3(.004,.004,.006), vec3(.07,.045,.035), smoothstep(.45,.85,c)), up);
+      float m = distance(d, normalize(vec3(-.16,.34,-1.)));
+      col += vec3(.5,.14,.07) * (smoothstep(.05,.042,m)*.9 + exp(-m*9.)*.22) * (1.-smoothstep(.5,.8,c)*.8);
+      gl_FragColor = vec4(col, 1.);
+    }`
+}));
+sky.frustumCulled = false; sky.renderOrder = -1;
+S.add(sky);
+
+walls.forEach((m, i) => m.color.set([0x8d7f74, 0x777970, 0x6f756a][i]));
+stone.color.set(0x6f716a); iron.color.set(0x3f4140); rust.color.set(0x6e3a24);
+
+/* decals: textures painted once, then instanced */
+function decalMat(w, h, draw, extra) {
+  return new T.MeshStandardMaterial(Object.assign({ map: texture(canvas(w, h, draw), true), transparent: true,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, roughness: .85, side: T.DoubleSide }, extra));
+}
+const blot = (g, x, y, r, colour) => { g.fillStyle = colour; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+const bloodPool = decalMat(256, 256, g => {
+  for (let i = 0; i < 46; i++) blot(g, 128 + b2(-38, 38), 128 + b2(-30, 30), b2(8, 30), 'rgba(58,3,2,.55)');
+  for (let i = 0; i < 130; i++) { const a = b2(0, 7), d = b2(55, 122); blot(g, 128 + Math.cos(a) * d, 128 + Math.sin(a) * d, b2(1, 5), 'rgba(70,4,2,.8)'); }
+}, { roughness: .25 });
+const drag = decalMat(128, 512, g => {
+  for (let i = 0; i < 520; i++) {
+    const y = b2(10, 500), x = 64 + Math.sin(y * .018) * 18 + b2(-20, 20);
+    g.fillStyle = `rgba(52,3,2,${b2(.15, .55)})`; g.fillRect(x, y, b2(2, 7), b2(10, 44));
+  }
+});
+const hand = decalMat(128, 128, g => {
+  g.strokeStyle = g.fillStyle = 'rgba(92,6,3,.9)'; g.lineCap = 'round'; g.lineWidth = 11;
+  blot(g, 64, 76, 22, g.fillStyle);
+  for (const [x, y] of [[30, 58], [46, 24], [66, 18], [86, 26], [102, 62]]) {
+    g.beginPath(); g.moveTo(64 + (x - 64) * .35, 70); g.lineTo(x, y); g.stroke();
+  }
+  g.lineWidth = 4; for (let i = 0; i < 4; i++) { const x = 50 + i * 11; g.beginPath(); g.moveTo(x, 90); g.lineTo(x + b2(-3, 3), b2(105, 126)); g.stroke(); }
+});
+const shattered = decalMat(128, 192, g => {
+  const x = b2(40, 88), y = b2(60, 130);
+  g.fillStyle = '#010101'; g.beginPath();
+  for (let a = 0; a < 6.28; a += .45) { const d = b2(12, 52); g.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d); }
+  g.fill();
+  g.strokeStyle = 'rgba(170,185,175,.7)'; g.lineWidth = 1.4;
+  for (let a = 0; a < 6.28; a += .5) { g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 50 + b2(-9, 9), y + Math.sin(a) * 60 + b2(-9, 9)); g.lineTo(x + Math.cos(a) * 140, y + Math.sin(a) * 150); g.stroke(); }
+});
+const grime = decalMat(128, 256, g => {
+  for (let i = 0; i < 90; i++) {
+    const x = b2(8, 120), len = b2(30, 230), fade = g.createLinearGradient(0, 0, 0, len);
+    fade.addColorStop(0, `rgba(10,8,4,${b2(.1, .45)})`); fade.addColorStop(1, 'rgba(10,8,4,0)');
+    g.fillStyle = fade; g.fillRect(x, 0, b2(2, 9), len);
+  }
+});
+const crack = decalMat(256, 256, g => {
+  g.strokeStyle = 'rgba(3,3,2,.95)';
+  const walk = (x, y, a, w, n) => { for (let i = 0; i < n; i++) { g.lineWidth = w; g.beginPath(); g.moveTo(x, y); a += b2(-.7, .7); x += Math.cos(a) * 12; y += Math.sin(a) * 12; g.lineTo(x, y); g.stroke(); w *= .93; if (w > 1.2 && r2() < .12) walk(x, y, a + b2(-1.4, 1.4), w * .7, n - i); } };
+  for (let i = 0; i < 4; i++) walk(128, 128, b2(0, 7), 4, 11);
+});
+
+const plane = new T.PlaneGeometry(1, 1);
+const floorDecal = (mat, x, z, w, h, turn = b2(0, 6.28), y = .022) => {
+  const m = new T.Mesh(plane, mat);
+  m.rotation.set(-Math.PI / 2, 0, turn); m.position.set(x, y + r2() * .004, z); m.scale.set(w, h, 1); m.renderOrder = 2; S.add(m);
+  return m;
+};
+const wallDecal = (mat, s, y, z, w, h, out = .13) => {
+  const m = new T.Mesh(plane, mat);
+  m.rotation.y = -s * Math.PI / 2; m.position.set(s * (6 - out), y, z); m.scale.set(w, h, 1); S.add(m);
+  return m;
+};
+for (let i = 0; i < 46; i++) floorDecal(crack, b2(-4.6, 4.6), b2(-90, 0), b2(1.4, 3.6), b2(1.4, 3.6));
+for (let i = 0; i < 13; i++) { const x = b2(-4, 4), z = -i * 6.6 - b2(4, 8), w = b2(.7, 1.8); floorDecal(bloodPool, x, z, w, w); }
+for (const [x, z, a] of [[-.8, -9, .25], [2.2, -34, -.5], [-1.4, -58, .15], [.2, -84, 0]]) floorDecal(drag, x, z, .8, 4.6, a);
+for (const s of [-1, 1]) for (let z = -5; z > -90; z -= b2(5, 10)) wallDecal(grime, s, b2(4, 9), z, b2(1.6, 3.2), b2(3, 7), .14);
+for (const [s, y, z] of [[-1, 1.5, -10.6], [-1, 1.25, -11.3], [1, 1.6, -26], [1, 1.3, -26.7], [-1, 1.7, -44], [1, 1.45, -71], [-1, 1.4, -86]])
+  wallDecal(hand, s, y, z, .34, .34, .16).rotation.z = b2(-.5, .5);
+
+/* broken and boarded windows */
+const wood = pbr(plaster, 0x5a3f2a, 1, 0);
+const smashed = new T.InstancedMesh(plane, shattered, windows.length);
+let broken = 0;
+for (const w of windows) {
+  const roll = r2();
+  if (!w.lit && roll < .34) {
+    dummy.position.set(w.x - w.s * .115, w.y, w.z);
+    dummy.rotation.set(0, -w.s * Math.PI / 2, r2() < .5 ? 0 : Math.PI);
+    dummy.scale.set(.9, 1.35, 1); dummy.updateMatrix();
+    smashed.setMatrixAt(broken++, dummy.matrix);
+  } else if (roll > .8) {
+    for (let k = -1; k <= 1; k++) if (r2() < .8) put(unitBox, wood, w.x - w.s * .17, w.y + k * .42 + b2(-.1, .1), w.z, .05, .17, b2(.95, 1.2), 0);
+    batches.get(unitBox.uuid + wood.uuid)?.items.slice(-1).forEach(it => it.matrix.multiply(new T.Matrix4().makeRotationX(b2(-.2, .2))));
+  }
+}
+smashed.count = broken; smashed.frustumCulled = false; S.add(smashed);
+
+/* writing on the walls, stopped clocks */
+function writing(text, s, y, z, size = 4.4) {
+  const mat = decalMat(1024, 192, g => {
+    g.font = 'bold 60px Georgia'; g.textAlign = 'center'; g.fillStyle = '#8e100a';
+    g.fillText(text, 512, 100);
+    for (let i = 0; i < 46; i++) { g.fillRect(b2(90, 930), 96, b2(2, 5), b2(10, 80)); }
+  }, { emissive: 0x240302 });
+  wallDecal(mat, s, y, z, size, size * .19, .29);
+}
+writing('DON’T LOOK AT THE CLOCKS', -1, 2.1, -13);
+writing('THEY ARE UNDER US', 1, 2.0, -45);
+writing('NOBODY IS COMING', -1, 2.2, -73);
+const clockFace = (h, m) => decalMat(256, 256, g => {
+  blot(g, 128, 128, 124, '#1b1812'); blot(g, 128, 128, 108, '#9c9270');
+  g.strokeStyle = '#17140f';
+  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283; g.lineWidth = 6; g.beginPath(); g.moveTo(128 + Math.sin(a) * 88, 128 - Math.cos(a) * 88); g.lineTo(128 + Math.sin(a) * 104, 128 - Math.cos(a) * 104); g.stroke(); }
+  for (const [a, len, w] of [[h / 12 * 6.283, 54, 11], [m / 60 * 6.283, 86, 6]]) { g.lineWidth = w; g.beginPath(); g.moveTo(128, 128); g.lineTo(128 + Math.sin(a) * len, 128 - Math.cos(a) * len); g.stroke(); }
+  g.lineWidth = 2; g.beginPath(); g.moveTo(40, 70); g.lineTo(130, 130); g.lineTo(150, 236); g.stroke();
+}, { emissive: 0x15130c });
+wallDecal(clockFace(3, 17), 1, 3.9, -20, 1.2, 1.2, .2);
+wallDecal(clockFace(11, 52), -1, 3.9, -39, 1.2, 1.2, .2);
+wallDecal(clockFace(7, 4), 1, 3.9, -68, 1.2, 1.2, .2);
+
+/* rubble, fallen beams, tyres, dry grass, vines */
+const chunk = new T.DodecahedronGeometry(.5, 0), blade = new T.ConeGeometry(.5, 1, 4);
+const deadGrass = new T.MeshStandardMaterial({ color: 0x5c5030, roughness: 1 });
+const bark = new T.MeshStandardMaterial({ color: 0x1d1611, roughness: 1 });
+for (let i = 0; i < 22; i++) {
+  const s = i % 2 ? 1 : -1, cx = s * b2(4.9, 5.7), cz = b2(-89, -3);
+  for (let k = 0; k < 16; k++) { const d = b2(.08, .55); put(chunk, k % 3 ? stone : walls[0], cx + b2(-.6, .6), d * .3, cz + b2(-1, 1), d, d * b2(.5, 1), d, b2(0, 6)); }
+  if (i % 3 === 0) block(iron, cx - s * .5, .35, cz, .14, .14, b2(2, 3.4), b2(-.6, .6));
+}
+const tyre = new T.TorusGeometry(.34, .13, 8, 18).rotateX(Math.PI / 2), rubber = new T.MeshStandardMaterial({ color: 0x0b0b0a, roughness: .9 });
+for (let i = 0; i < 11; i++) put(tyre, rubber, b2(2.6, 5) * (r2() < .5 ? -1 : 1), .15, b2(-88, -6), 1, 1, 1, b2(0, 6));
+for (let i = 0; i < (low ? 90 : 220); i++) {
+  const s = r2() < .5 ? -1 : 1, cx = s * b2(4.3, 5.8), cz = b2(-90, 0);
+  for (let k = 0; k < 5; k++) { const h = b2(.12, .48); put(blade, deadGrass, cx + b2(-.15, .15), h / 2, cz + b2(-.15, .15), .05, h, .05, b2(0, 6)); }
+}
+function limb(from, dir, len, radius, depth) {
+  const to = from.clone().addScaledVector(dir, len);
+  const key = unitCyl.uuid + bark.uuid;
+  if (!batches.has(key)) batches.set(key, { geo: unitCyl, mat: bark, items: [] });
+  const m = new T.Matrix4().compose(from.clone().lerp(to, .5),
+    new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), dir), new T.Vector3(radius * 2, len, radius * 2));
+  batches.get(key).items.push({ matrix: m, color: null });
+  if (depth) for (let k = 0; k < 3; k++)
+    limb(to, dir.clone().add(new T.Vector3(b2(-.9, .9), b2(-.3, .7), b2(-.9, .9))).normalize(), len * b2(.6, .8), radius * .6, depth - 1);
+}
+for (let i = 0; i < 10; i++) {
+  const s = i % 2 ? 1 : -1;
+  limb(new T.Vector3(s * 5.1, 0, -i * 8.7 - 12), new T.Vector3(-s * .12, 1, b2(-.1, .1)).normalize(), b2(1.6, 2.3), .14, 4);
+}
+for (const s of [-1, 1]) for (let i = 0; i < 9; i++) {
+  let y = b2(5, 10), z = b2(-88, -4);
+  for (let k = 0; k < 34 && y > .2; k++) { block(bark, s * 5.8, y, z, .05, .24, .05, 0); put(chunk, bark, s * 5.76, y, z + b2(-.2, .2), .03, .12, .14, 0); y -= .18; z += b2(-.14, .14); }
+}
+flush();
+
+/* abandoned cars: the same two models, rusted, tilted and left where they stopped */
+function rot(o, tone) {
+  o.traverse(n => {
+    if (!n.isMesh) return;
+    n.material = n.material.clone();
+    n.material.color.set(tone).multiplyScalar(1.5); n.material.roughness = .95; n.material.metalness = .35;
+    n.material.onBeforeCompile = sh => {       /* bleach the old paint so rust shows through */
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        float paintLuma = dot(diffuseColor.rgb / max(diffuse, vec3(.001)), vec3(.299,.587,.114));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * paintLuma, .82);`);
+    };
+  });
+}
+const wrecks = [];
+S.children.filter(o => o.isGroup && o.children[0] && (o.children[0] === models.muscle.scene || o.children[0] === models.police.scene))
+  .forEach(o => { rot(o, 0x6b5c50); wrecks.push({ x: o.position.x, z: o.position.z }); });
+[['muscle', -3.9, -10, .5, 0x5a3b28], ['police', 3.9, -14, -.3, 0x55544c], ['muscle', -4, -37, 2.8, 0x3c3a34], ['police', 3.9, -48, .7, 0x6a4330],
+ ['muscle', 4, -66, 3.4, 0x4a4238], ['police', -3.9, -75, -.6, 0x3f4a44], ['muscle', 3.8, -83, 1.1, 0x52301f]].forEach(([name, x, z, turn, tone], i) => {
+  const holder = fit(name, 4.1, 'long', models[name].scene.clone(true));
+  rot(holder, tone);
+  holder.rotation.set(0, turn, i % 3 === 0 ? .09 : 0);
+  holder.position.set(x, i % 3 === 0 ? -.18 : i % 2 ? -.12 : -.03, z);
+  S.add(holder);
+  wrecks.push({ x, z });
+  floorDecal(crack, x, z, 4, 4);
+});
+
+/* a tipped wheelchair wheel still turning, and a child's bear left in the road */
+const chair = new T.Group();
+const hoop = new T.TorusGeometry(.33, .03, 8, 24), wheels = [-1, 1].map(a => {
+  const w = new T.Group(); w.add(new T.Mesh(hoop, iron));
+  for (let k = 0; k < 4; k++) box(.62, .015, .015, iron, 0, 0, 0, w).rotation.z = k * Math.PI / 4;
+  w.position.set(a * .34, .36, 0); w.rotation.y = Math.PI / 2; chair.add(w); return w;
+});
+box(.6, .05, .5, rubber, 0, .52, 0, chair); box(.6, .6, .05, rubber, 0, .84, .25, chair);
+for (const a of [-1, 1]) box(.04, .5, .04, iron, a * .28, 1.1, .28, chair);
+chair.position.set(1.3, 0, -51); chair.rotation.y = .6; S.add(chair);
+const fur = new T.MeshStandardMaterial({ color: 0x4a2f1c, roughness: 1 }), bear = new T.Group();
+const puff = (r, x, y, z) => { const m = new T.Mesh(new T.SphereGeometry(r, 12, 10), fur); m.position.set(x, y, z); bear.add(m); };
+puff(.17, 0, .17, 0); puff(.12, 0, .42, 0); puff(.045, -.09, .52, 0); puff(.045, .09, .52, 0);
+for (const a of [-1, 1]) { puff(.065, a * .18, .22, .04); puff(.07, a * .11, .05, .16); }
+puff(.025, .045, .44, .11);                        /* only one eye left */
+bear.position.set(-1.1, 0, -24); bear.rotation.set(.1, .4, .3); S.add(bear);
+floorDecal(bloodPool, -1.2, -24.2, .9, .9);
+
+/* shapes in the windows that are gone when you get close */
+const figure = canvas(128, 192, g => {
+  g.fillStyle = '#000'; g.filter = 'blur(3px)';
+  g.beginPath(); g.ellipse(64, 58, 21, 27, 0, 0, 7); g.fill();
+  g.beginPath(); g.moveTo(18, 192); g.quadraticCurveTo(22, 88, 64, 86); g.quadraticCurveTo(106, 88, 110, 192); g.fill();
+  g.filter = 'none'; blot(g, 56, 55, 2.6, '#d8d2b8'); blot(g, 73, 55, 2.6, '#d8d2b8');
+});
+const shades = [[-1, 4.2, -15], [1, 6.4, -27], [-1, 4.2, -43], [1, 4.2, -59], [-1, 6.4, -71]].map(([s, y, wz]) => {
+  const w = windows.filter(q => q.s === s && Math.abs(q.y - y) < .5).sort((a, b) => Math.abs(a.z - wz) - Math.abs(b.z - wz))[0];
+  const back = wallDecal(new T.MeshBasicMaterial({ color: 0x4a3c1c }), s, w.y, w.z, .9, 1.35, .13);
+  const m = wallDecal(new T.MeshBasicMaterial({ map: texture(figure, true), transparent: true, depthWrite: false }), s, w.y - .05, w.z, .85, 1.25, .16);
+  return { m, back, x: s * 6, z: w.z, fade: 1 };
+});
+
+/* loose paper blowing down the street */
+const paper = new T.MeshStandardMaterial({ color: 0x8d8670, roughness: 1, side: T.DoubleSide });
+const sheets = Array.from({ length: low ? 25 : 60 }, () => {
+  const m = new T.Mesh(plane, paper); m.scale.set(.18, .24, 1); m.position.set(b2(-4.8, 4.8), .04, b2(-90, 0)); S.add(m);
+  return { m, phase: b2(0, 7) };
+});
+
+/* the torch */
+const torch = new T.SpotLight(0xe8ead8, 1.5, 26, .42, .55, 1.4);
+torch.position.set(.18, -.12, 0); torch.target.position.set(0, -.12, -6);
+torch.castShadow = !low; torch.shadow.mapSize.set(1024, 1024); torch.shadow.bias = -.0008; torch.shadow.camera.near = .6;
+C.add(torch, torch.target);
+
+/* ---------- sound: wind, drone, heartbeat, far-off metal and siren ---------- */
+let audio = null, muted = false;
+wake = () => {
+  if (audio) { audio.ctx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  const ctx = new AC(), out = ctx.createGain(); out.gain.value = .5; out.connect(ctx.destination);
+  const hiss = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate), d = hiss.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const wind = ctx.createBufferSource(), band = ctx.createBiquadFilter(), windGain = ctx.createGain();
+  wind.buffer = hiss; wind.loop = true; band.type = 'bandpass'; band.frequency.value = 340; windGain.gain.value = .09;
+  const sway = ctx.createOscillator(), depth = ctx.createGain(); sway.frequency.value = .07; depth.gain.value = 190;
+  sway.connect(depth).connect(band.frequency); wind.connect(band).connect(windGain).connect(out); wind.start(); sway.start();
+  for (const f of [41, 43.6]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; g.gain.value = .12; o.connect(g).connect(out); o.start(); }
+  const tone = (type, from, to, len, vol, delay = 0) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + delay;
+    o.type = type; o.frequency.setValueAtTime(from, at); o.frequency.exponentialRampToValueAtTime(to, at + len);
+    g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + Math.min(.4, len / 4)); g.gain.exponentialRampToValueAtTime(.0001, at + len);
+    o.connect(g).connect(out); o.start(at); o.stop(at + len);
+  };
+  audio = { ctx, out, tone };
+};
+let torchOn = true;
+press = k => {
+  if (k === 'f') torchOn = !torchOn;
+  if (k === 'm' && audio) { muted = !muted; audio.out.gain.value = muted ? 0 : .5; }
+};
+
+/* everything that moves by itself */
+let clank = 6, siren = 14, heart = 0;
+function haunt(dt, p) {
+  lamps.forEach((l, i) => {
+    let k = l.dead ? 0 : .82 + Math.sin(t * 13 + i * 5) * .05;
+    if (l.nervous && Math.sin(t * 1.7 + i * 2) + Math.sin(t * 4.3 + i) > .7) k = Math.random() < .5 ? .05 : .9;
+    if (!l.nervous && Math.random() < .003) k = .1;
+    l.light.intensity = 1.7 * k;
+    l.bulb.color.copy(l.base).multiplyScalar(.04 + k * .7);
+    vol.material.uniforms.lampI.value[i] = k;
+  });
+  signs.forEach((g, i) => {
+    const stutter = Math.sin(t * 2.3 + g.seed) + Math.sin(t * 7.1 + g.seed) > 1.1;
+    g.mat.color.copy(g.base).multiplyScalar(i % 2 ? .06 : stutter && Math.random() < .6 ? .03 : .35);
+  });
+  torch.intensity = torchOn ? (Math.random() < .006 ? .2 : 1.5) : 0;
+  for (const q of shades) {
+    if (Math.hypot(p.x - q.x, p.z - q.z) < 11) q.fade = Math.max(0, q.fade - dt * 2.5);
+    q.m.material.opacity = q.fade; q.back.visible = q.fade > .05;
+  }
+  for (const q of sheets) {
+    const gust = Math.max(0, Math.sin(t * .6 + q.phase));
+    q.m.position.x += Math.sin(t + q.phase) * gust * dt * .5;
+    q.m.position.z += gust * gust * dt * 1.6;
+    if (q.m.position.z > 2) q.m.position.z -= 92;
+    q.m.position.y = .04 + gust * gust * .35 * Math.abs(Math.sin(t * 3 + q.phase));
+    q.m.rotation.set(-Math.PI / 2 + gust * Math.sin(t * 4 + q.phase), 0, q.phase + gust * t);
+  }
+  wheels[1].rotation.z += dt * .7;
+  sky.position.set(p.x, 0, p.z);
+  sky.material.uniforms.time.value = t;
+  let nearest = 99;
+  for (const q of ghosts) if (q.hp > 0) nearest = Math.min(nearest, Math.hypot(p.x - q.o.position.x, p.z - q.o.position.z));
+  const danger = Math.max(0, Math.min(1, (7 - nearest) / 6));
+  grade.material.uniforms.danger.value = danger;
+  if (!audio) return;
+  if (nearest < 12 && (heart -= dt) < 0) { heart = .45 + nearest * .07; audio.tone('sine', 70, 38, .18, .5); audio.tone('sine', 60, 34, .16, .35, .18); }
+  if ((clank -= dt) < 0) { clank = 7 + Math.random() * 11; const f = 90 + Math.random() * 240; audio.tone('triangle', f, f * .93, 1.8, .09); audio.tone('square', f * 2.76, f * 2.6, .5, .015); }
+  if ((siren -= dt) < 0) { siren = 40 + Math.random() * 30; for (let i = 0; i < 3; i++) { audio.tone('sawtooth', 260, 520, 2.6, .025, i * 5); audio.tone('sawtooth', 520, 250, 2.6, .025, i * 5 + 2.5); } }
+}
 
 /* ---------- post processing ---------- */
 const rtOpts = { type: T.HalfFloatType, minFilter: T.LinearFilter, magFilter: T.LinearFilter };
@@ -529,12 +846,12 @@ const vol = new T.ShaderPass(new T.ShaderMaterial({
   defines: { STEPS: low ? 20 : 40, LAMPS: lampPos.length },
   uniforms: {
     shaft: { value: [0, 1, 2].map(() => new T.Vector4()) }, shaftColor: { value: ghosts.map(q => new T.Color(q.rimColor)) },
-    tScene: { value: null }, tDepth: { value: null }, lamp: { value: lampPos }, time: { value: 0 },
+    tScene: { value: null }, tDepth: { value: null }, lamp: { value: lampPos }, lampI: { value: lamps.map(() => 1) }, time: { value: 0 },
     invProj: { value: new T.Matrix4() }, camWorld: { value: new T.Matrix4() }, beam: { value: new T.Vector3(1, 0, 0) }
   },
   vertexShader: fsVert,
   fragmentShader: `
-    uniform sampler2D tScene, tDepth; uniform mat4 invProj, camWorld; uniform vec3 lamp[LAMPS], beam, shaftColor[3]; uniform vec4 shaft[3]; uniform float time; varying vec2 vUv;
+    uniform sampler2D tScene, tDepth; uniform mat4 invProj, camWorld; uniform float lampI[LAMPS]; uniform vec3 lamp[LAMPS], beam, shaftColor[3]; uniform vec4 shaft[3]; uniform float time; varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
       vec4 v = invProj * vec4(vUv*2.-1., texture2D(tDepth, vUv).x*2.-1., 1.);
@@ -543,6 +860,7 @@ const vol = new T.ShaderPass(new T.ShaderMaterial({
       float dist = length(end - eye);
       float far = min(dist, 55.), stepLen = far/float(STEPS), t = stepLen*hash(vUv+fract(time));
       vec3 light = vec3(0.);
+      float murk = 0.;
       for(int i=0;i<STEPS;i++){
         vec3 p = eye + dir*t;
         float mist = .75 + .25*sin(p.x*1.3+time*.6)*sin(p.z*.9-time*.4)*sin(p.y*1.7);
@@ -550,8 +868,11 @@ const vol = new T.ShaderPass(new T.ShaderMaterial({
           vec3 d = p - lamp[j]; float r2 = dot(d,d);
           if(r2 > 40.) continue;
           float cone = smoothstep(.62, .92, -d.y/sqrt(r2+.0001));
-          light += vec3(1.,.62,.28) * (cone*.9 + .06) / (1. + r2*.35) * mist * stepLen * .06;
+          light += vec3(.95,.66,.3) * lampI[j] * (cone*.9 + .06) / (1. + r2*.35) * mist * stepLen * .06;
         }
+        vec2 q = p.xz*.22 + vec2(time*.07, time*.11);
+        float swirl = .5 + .5*sin(q.x*3. + sin(q.y*2.3 + time*.2)*1.8) * sin(q.y*2.7 + sin(q.x*1.9)*1.6);
+        murk += exp(-max(p.y, 0.)*1.5) * swirl * swirl * stepLen * .075;
         t += stepLen;
       }
       /* rotating lighthouse beam: closest distance between the view ray and the beam */
@@ -569,39 +890,42 @@ const vol = new T.ShaderPass(new T.ShaderMaterial({
         float near = clamp(dot(base + vec3(0.,h,0.) - eye, dir), 0., dist + .5);
         float off = length(eye + dir*near - (base + vec3(0.,h,0.))), wide = .25 + (4.5-h)*.13;
         float haze = .8 + .2*sin(h*5. - time*2. + off*9.);
-        light += shaftColor[j] * exp(-off*off/(wide*wide)) * smoothstep(4.5, 2., h) * haze * shaft[j].w * .06;
+        light += shaftColor[j] * exp(-off*off/(wide*wide)) * smoothstep(4.5, 2., h) * haze * shaft[j].w * .012;
       }
-      gl_FragColor = vec4(texture2D(tScene, vUv).rgb + light, 1.);
+      vec3 scene = mix(texture2D(tScene, vUv).rgb, vec3(.028,.031,.026), 1. - exp(-murk));
+      gl_FragColor = vec4(scene + light, 1.);
     }`
 }), 'none');
 vol.material.uniforms.lamp.value = lampPos;
 
 /* ---------- 6. colour grading: ACES tone map, teal shadows, warm highlights ---------- */
 const grade = new T.ShaderPass({
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, danger: { value: 0 } },
   vertexShader: fsVert,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float time; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float time, danger; varying vec2 vUv;
     vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14), 0., 1.); }
     void main(){
       vec2 q = vUv - .5;
       vec2 ca = q * dot(q,q) * .006;
       vec3 c = vec3(texture2D(tDiffuse, vUv+ca).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv-ca).b);
-      c = pow(aces(c*.78), vec3(1./2.2));
+      c = pow(aces(c*.95), vec3(1./2.2));
       float l = dot(c, vec3(.2126,.7152,.0722));
-      c += vec3(-.022,.012,.032) * (1.-smoothstep(0.,.55,l));
-      c += vec3(.038,.012,-.028) * smoothstep(.45,1.,l);
-      c = mix(vec3(l), c, 1.1);
-      c = (c-.5)*1.07 + .5;
-      c *= 1. - dot(q,q)*.75;
-      c += (fract(sin(dot(vUv+fract(time), vec2(12.9898,78.233)))*43758.5453)-.5)*.025;
+      vec3 drained = mix(vec3(l), c, .55);
+      drained = mix(drained, vec3(l), step(c.r, c.g*1.6) * .15);       /* reds survive the longest */
+      drained *= mix(vec3(.9,1.02,.9), vec3(1.07,1.0,.86), smoothstep(.1,.7,l));
+      c = (drained-.5)*1.12 + .49;
+      c *= 1. - dot(q,q)*1.25;
+      float beat = pow(.5 + .5*sin(time*6.5), 6.);
+      c = mix(c, vec3(.28,0.,0.), danger * smoothstep(.08,.5,dot(q,q)) * (.45 + .55*beat));
+      c += (fract(sin(dot(vUv+fract(time), vec2(12.9898,78.233)))*43758.5453)-.5)*.07;
       gl_FragColor = vec4(c, 1.);
     }`
 });
 
 /* ---------- 4. emissive bloom: only values above the threshold glow ---------- */
 const composer = new T.EffectComposer(R, new T.WebGLRenderTarget(1, 1, rtOpts));
-const bloom = new T.UnrealBloomPass(new T.Vector2(256, 256), .8, .55, .85);
+const bloom = new T.UnrealBloomPass(new T.Vector2(256, 256), .65, .6, .82);
 const fxaa = new T.ShaderPass(T.FXAAShader);
 composer.addPass(vol);
 composer.addPass(bloom);
@@ -626,7 +950,7 @@ addEventListener('resize', size);
 const fx = new T.Group(); S.add(fx);
 const bits = [], rings = [], bit = new T.BoxGeometry(.022, .022, .16);
 const additive = color => new T.MeshBasicMaterial({ color, transparent: true, blending: T.AdditiveBlending, depthWrite: false });
-const spark = additive(hdr(0xffb04a, 5)), splash = additive(hdr(0xbfe6ee, 1.2)), ichor = additive(hdr(0x7dff55, 3.5));
+const spark = additive(hdr(0xffb04a, 5)), splash = additive(hdr(0xbfe6ee, 1.2)), ichor = new T.MeshBasicMaterial({ color: 0x5a0503 });
 const ringGeo = new T.RingGeometry(.82, 1, 40);
 const flashLight = new T.PointLight(0xffffff, 0, 9, 2); S.add(flashLight);   /* always present: avoids shader rebuilds */
 const marker = document.createElement('div');
@@ -652,7 +976,7 @@ function ring(point, color, size, flat = true) {
 function flashAt(point, color, power) {
   flashLight.position.copy(point); flashLight.color.set(color); flashLight.intensity = power;
 }
-let shake = 0, msg = 'The city was erased. Find three notes and reach the lighthouse. Space fires.',
+let shake = 0, msg = 'Nobody has walked here in years. Find three notes. Reach the lighthouse. Space fires, F torch.',
   until = 9, got = 0, t = 0, cool = 0, hp = 100, yaw = 0;
 const ray = new T.Raycaster();
 C.position.set(0, 1.7, 0);
@@ -684,6 +1008,7 @@ shoot = () => {
 
 function close() {
   done = true;
+  if (audio) audio.ctx.close();
   R.setAnimationLoop(null);
   removeEventListener('resize', size);
   sceneRT.dispose();
@@ -707,6 +1032,7 @@ function frame(now) {
   if (nz < -92.7) nx = Math.max(-2.5, Math.min(2.5, nx));
   else if (nz < -91.3) nx = Math.max(-.85, Math.min(.85, nx));
   else nx = Math.max(-4, Math.min(4, nx));
+  for (const c of wrecks) if (Math.abs(nx - c.x) < 1.15 && Math.abs(nz - c.z) < 2.1) nx = c.x - Math.sign(c.x) * 1.15;
   p.x = nx;
   p.z = Math.max(-96.5, nz);
   rain.visible = p.z > -91.7;
@@ -758,9 +1084,10 @@ function frame(now) {
   flashLight.intensity *= Math.pow(.002, dt);
   marker.style.opacity = Math.max(0, marker.style.opacity - dt * 3);
   for (let i = 1; i < rp.length; i += 6) {
-    let y = rp[i] - 14 * dt;
+    let y = rp[i] - .55 * dt;
     if (y < 0) y += 14;
-    rp[i] = y; rp[i + 3] = y + .28;
+    const sway = Math.sin(t * .7 + i) * .12 * dt;
+    rp[i] = y; rp[i + 3] = y + .02; rp[i - 1] += sway; rp[i + 2] += sway;
   }
   rainGeo.attributes.position.needsUpdate = true;
   rain.position.z = p.z;
@@ -774,6 +1101,7 @@ function frame(now) {
   }
   hud.textContent = `The Upper City · Notes ${got}/3 · Identity ${hp | 0}%${t < until ? ' — ' + msg : ''}`;
 
+  haunt(dt, p);
   mirror.material.uniforms.time.value = t;
   C.updateMatrixWorld();
   const u = vol.material.uniforms;
@@ -789,6 +1117,14 @@ function frame(now) {
   R.setRenderTarget(null);
   composer.render(dt);
 }
+/* shadows for the torch */
+R.shadowMap.enabled = !low;
+R.shadowMap.type = T.PCFSoftShadowMap;
+S.traverse(n => {
+  if (!n.isMesh || n === sky || n === mirror || n.material.transparent || n.material.isMeshBasicMaterial) return;
+  n.castShadow = n.receiveShadow = true;
+});
+road.receiveShadow = true;
 R.setAnimationLoop(n => {
   if (done) return;
   try { frame(n); }
