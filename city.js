@@ -56,9 +56,17 @@ function failed(e) {
     'loaders/GLTFLoader', 'utils/SkeletonUtils', 'postprocessing/EffectComposer', 'postprocessing/ShaderPass', 'postprocessing/UnrealBloomPass'])
     await load('examples/js/' + p + '.js');
   await load('city-models.js', true);
+  await load('people.js', true);
   const loader = new THREE.GLTFLoader(), models = {};
   await Promise.all(Object.entries(window.CITY_MODELS).map(([name, data]) => new Promise((ok, no) =>
     loader.parse(Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer, '', g => { models[name] = g; ok(); }, no))));
+  for (const [name, d] of Object.entries(window.PEOPLE)) {
+    const bytes = Uint8Array.from(atob(d.glb), c => c.charCodeAt(0)).buffer;
+    models[name] = await new Promise((ok, no) => loader.parse(bytes, '', ok, no));
+    const image = (data, type) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `data:image/${type};base64,${data}`; });
+    models[name].images = {};
+    for (const k of ['body', 'bodyN', 'head', 'headN', 'opacity']) models[name].images[k] = await image(d[k], k === 'opacity' ? 'png' : 'jpeg');
+  }
   start(models);
 })().catch(failed);
 
@@ -85,18 +93,19 @@ const windows = [];
 
 /* ---------- city plan ---------- */
 const END = -140;                       /* far end of the main street */
-const LZ = -178;                        /* lighthouse centre */
+const LZ = -262;                        /* lighthouse centre */
 const RZ = -156;                        /* roundabout centre */
-const COAST = LZ - 14, PIER = 60;       /* the sea starts here; how far the pier runs out */
+const COAST = -192;                     /* the sea starts here; the lighthouse stands on an island beyond it */
 const CROSS = [3, 8, 13];               /* building slots left empty to make cross streets */
 const CROSS_Z = CROSS.map(i => -i * 8 - 1);
 const inGap = z => CROSS_Z.some(c => Math.abs(z - c) < 5);
 const WALK = [                          /* [minX, maxX, minZ, maxZ] */
   [-4.6, 4.6, END - 2, 2],                                   /* main street */
-  [-17.4, -12.6, LZ, 2], [12.6, 17.4, LZ, 2],                /* back streets */
+  [-17.4, -12.6, COAST + .9, 2], [12.6, 17.4, COAST + .9, 2],                /* back streets */
   ...CROSS_Z.map(z => [-17.4, 17.4, z - 3.8, z + 3.8]),      /* cross streets */
   [-17.4, 17.4, COAST + .9, END - .4],                       /* lighthouse plaza */
-  [-1.8, 1.8, COAST - PIER, COAST + 2]                       /* pier */
+  [-3.4, 3.4, LZ + 9, COAST + 2],                             /* bridge */
+  [-9, 9, LZ - 9, LZ + 10]                                   /* lighthouse island */
 ];
 const solids = [];                      /* things inside the walkable area that block */
 const solid = (x, z, w, d) => { const q = { x, z, w: w / 2 + .3, d: d / 2 + .3, on: true }; solids.push(q); return q; };
@@ -308,7 +317,7 @@ for (const s of [-1, 1]) for (let i = 0; i < 18; i++) {
 /* close off the outer row behind the cross streets and around the plaza */
 for (const s of [-1, 1]) {
   for (const z of CROSS_Z) block(walls[1], s * 21, 5, z, 6, 10, 8.7);
-  for (let z = END - 8; z > LZ - 12; z -= 8) { const h = between(8, 14); block(walls[(rnd() * 3) | 0], s * 21, h / 2, z, 6, h, 8); facade(s, z, 7.3, h, s * 18); }
+  for (let z = END - 8; z > COAST + 14; z -= 8) { const h = between(8, 14); block(walls[(rnd() * 3) | 0], s * 21, h / 2, z, 6, h, 8); facade(s, z, 7.3, h, s * 18); }
 }
 /* distant skyline */
 for (let i = 0; i < (low ? 110 : 240); i++) {
@@ -800,13 +809,13 @@ for (let i = 0; i < 16; i++) {                               /* black and yellow
   const a = i * Math.PI / 8;
   box(.9, .38, .2, i % 2 ? paintY : rubber, Math.sin(a) * 4.5, .19, RZ + Math.cos(a) * 4.5).rotation.y = a;
 }
-box(1.5, .7, 1.5, stone, 0, .75, RZ);                        /* stopped clock in the middle */
-box(.6, 3.4, .6, iron, 0, 2.6, RZ);
-box(1.7, 1.7, .5, iron, 0, 5, RZ);
-[[0, 1], [0, -1]].forEach(([, d]) => {
-  const f = new T.Mesh(plane, clockFace(3, 17)); f.position.set(0, 5, RZ + d * .27); f.scale.set(1.5, 1.5, 1);
-  f.rotation.y = d > 0 ? 0 : Math.PI; S.add(f);
-});
+box(2.6, .5, 2.6, stone, 0, .65, RZ); box(1.9, 1.2, 1.9, stone, 0, 1.5, RZ);
+const plaque = new T.Mesh(new T.PlaneGeometry(1.8, .42), new T.MeshBasicMaterial({ map: texture(canvas(512, 120, g => {
+  g.fillStyle = '#17110a'; g.fillRect(0, 0, 512, 120); g.strokeStyle = g.fillStyle = '#e0b35a'; g.lineWidth = 6; g.strokeRect(5, 5, 502, 110);
+  g.font = 'bold 54px Georgia'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('CARRYMINATI', 256, 62);
+}), true) }));
+plaque.position.set(0, 1.55, RZ + .97); S.add(plaque);
+const statueLight = new T.PointLight(0xffd9a8, 1.6, 12, 2); statueLight.position.set(1.6, 4.6, RZ + 3); S.add(statueLight);
 solid(0, RZ, 6.4, 6.4); solid(0, RZ, 8.4, 4.4); solid(0, RZ, 4.4, 8.4);
 const amber = new T.MeshBasicMaterial();
 for (const [x, z] of [[-11.5, -145], [11.5, -145], [-11.5, -168], [11.5, -168]]) {   /* blinking traffic lights */
@@ -816,31 +825,30 @@ for (const [x, z] of [[-11.5, -145], [11.5, -145], [-11.5, -168], [11.5, -168]])
   solid(x, z, .2, .2);
 }
 flush();
-/* driverless cars that still go round, and stop when you stand in the way */
-const lamp_ = new T.MeshBasicMaterial({ color: hdr(0xfff1c8, 4) }), tail = new T.MeshBasicMaterial({ color: hdr(0xff1a10, 3) });
-const traffic = [['muscle', 0], ['police', 2.1], ['muscle', 4.2]].map(([name, a]) => {
+/* crashed cars: nothing on the roundabout moves any more */
+const clone = name => {
   const body = fit(name, 4.1, 'long', models[name].scene.clone(true));
   const dim = new T.Box3().setFromObject(body).getSize(new T.Vector3());
   if (dim.x > dim.z) body.rotation.y = Math.PI / 2;
-  const g = new T.Group(); g.add(body);
-  for (const x of [-.6, .6]) { box(.28, .14, .08, lamp_, x, .7, 2.06, g); box(.28, .12, .08, tail, x, .75, -2.06, g); }
-  S.add(g);
-  return { g, a, q: solid(0, RZ, 2, 2) };
-});
-function drive(dt, p) {
-  for (const c of traffic) {
-    const ahead = c.a + .4;
-    const blocked = Math.hypot(p.x - Math.sin(ahead) * RING, p.z - RZ - Math.cos(ahead) * RING) < 2.6 ||
-      Math.hypot(p.x - c.g.position.x, p.z - c.g.position.z) < 2.4;
-    if (!blocked) c.a += dt * .32;
-    c.g.position.set(Math.sin(c.a) * RING, 0, RZ + Math.cos(c.a) * RING);
-    c.g.rotation.y = c.a + Math.PI / 2;
-    c.q.x = c.g.position.x; c.q.z = c.g.position.z;
-  }
-  amber.color.set(0xffa010).multiplyScalar(Math.sin(t * 4) > 0 ? 4 : .15);
-}
+  const g = new T.Group(); g.add(body); S.add(g);
+  return g;
+};
+const crash = (name, x, z, turn, tilt, pitch, lift) => {
+  const g = clone(name); rot(g, 0x55463c);
+  g.position.set(x, lift, z); g.rotation.set(pitch, turn, tilt, 'YXZ');
+  solid(x, z, 2.8, 2.8);
+  floorDecal(crack, x, z, 5, 5);
+};
+crash('police', -5.9, RZ - 3.4, .9, -.12, -.16, .25);        /* rammed up the kerb */
+crash('muscle', 7.9, RZ - 2.5, 2.7, 1.5, 0, 1.1);            /* rolled onto its side */
+const VX = 1.5, VZ = RZ + 8;                                 /* the car with someone under it */
+crash('muscle', VX, VZ, 1.35, .22, 0, .3);
+floorDecal(bloodPool, VX, VZ + 1.1, 2.8, 2.8, 0, .05);
+floorDecal(drag, VX, VZ + 3.2, .7, 2.8, 0, .045);
+function drive(dt) { amber.color.set(0xffa010).multiplyScalar(Math.sin(t * 4) > 0 ? 4 : .15); }
 
 /* ---------- the sea ---------- */
+const asphalt_ = worldUV(pbr(asphalt, 0x6a6e74, .9, .1), .25);
 const sea = new T.Mesh(new T.PlaneGeometry(900, 600), new T.ShaderMaterial({
   uniforms: { time: { value: 0 } },
   vertexShader: 'varying vec3 w; void main(){ vec4 q = modelMatrix * vec4(position,1.); w = q.xyz; gl_Position = projectionMatrix * viewMatrix * q; }',
@@ -876,21 +884,95 @@ for (const s of [-1, 1]) {
   for (let x = 2.2; x <= 18; x += 1.6) block(iron, s * x, .75, COAST + .3, .09, 1, .09);
   block(iron, s * 10.1, 1.25, COAST + .3, 15.9, .08, .08);
 }
-/* the long wooden pier */
-const plank = new T.MeshStandardMaterial({ color: 0x3b2a1b, roughness: 1 });
-for (let z = COAST; z > COAST - PIER; z -= .5) block(plank, 0, -.04, z - .25, 4.2, .1, .44, (r2() - .5) * .03);
+/* the bridge out to the lighthouse */
+const BL = COAST - (LZ + 9.5), BZ = COAST - BL / 2;
+block(stone, 0, -.3, BZ, 7.6, .6, BL);
+block(asphalt_, 0, .012, BZ, 6.2, .02, BL);
+for (let z = COAST - 2; z > COAST - BL; z -= 4) block(paintY, 0, .03, z, .12, .01, 2);
 for (const s of [-1, 1]) {
-  for (let z = COAST - 2; z >= COAST - PIER; z -= 4) { tube(plank, s * 2, -.3, z, .16, 1.5); block(iron, s * 2, .75, z, .1, .7, .1); }
-  block(iron, s * 2, 1.1, COAST - PIER / 2, .07, .07, PIER);
+  block(stone, s * 3.65, .2, BZ, .3, .4, BL);
+  block(iron, s * 3.65, 1.15, BZ, .1, .1, BL);
+  for (let z = COAST; z >= COAST - BL; z -= 2) block(iron, s * 3.65, .75, z, .12, .8, .12);
+  for (let z = COAST - 8; z > COAST - BL; z -= 14) {          /* towers, piers and lanterns */
+    block(stone, s * 3.6, -1.6, z, 1.1, 3.4, 1.6);
+    block(rust, s * 3.9, 3.4, z, .4, 6.4, .5);
+    block(glow, s * 3.9, 6.75, z, .34, .3, .34, 0, hdr(0xffc27a, 5));
+  }
 }
-block(iron, 0, 1.1, COAST - PIER, 4, .07, .07);
-/* a lantern at the end, and buoys blinking far out */
-const lantern = new T.MeshBasicMaterial({ color: hdr(0xffc27a, 5) });
-tube(iron, 1.6, 1.2, COAST - PIER + .5, .07, 2.4);
-box(.3, .35, .3, lantern, 1.6, 2.5, COAST - PIER + .5);
+/* the island */
+cyl(10.6, 12.5, 2.2, stone, 0, -1.11, LZ);
+for (let i = 0; i < 46; i++) {
+  const a = i / 46 * 6.283, r = 10.8 + r2() * 1.8;
+  if (Math.abs(Math.sin(a)) < .35 && Math.cos(a) > 0) continue;
+  put(chunk, stone, Math.sin(a) * r, -.35, LZ + Math.cos(a) * r, b2(1, 2.6), b2(.6, 1.6), b2(1, 2.6), b2(0, 6));
+}
+/* buoys blinking far out */
 const buoyMat = new T.MeshBasicMaterial({ color: hdr(0xff2a1c, 5), fog: false });
 for (const [x, z] of [[-18, -40], [24, -85], [-40, -130], [9, -175]]) box(.5, .5, .5, buoyMat, x, .1, COAST + z);
 flush();
+
+/* ---------- people: scanned-style human models, posed bone by bone ---------- */
+function person(name, material, pose) {
+  const src = models[name], model = T.SkeletonUtils.clone(src.scene), skins = [];
+  model.traverse(n => {
+    if (!n.isMesh) return;
+    n.frustumCulled = false;
+    const pick = m => material(src.images, /head/.test(m.name) ? 'head' : /opacity/.test(m.name) ? 'opacity' : 'body');
+    n.material = Array.isArray(n.material) ? n.material.map(pick) : pick(n.material);
+    skins.push(n);
+  });
+  /* turn a bone so that the line to the next joint points the given way */
+  for (const [bone, child, dir] of pose) {
+    model.updateMatrixWorld(true);
+    const b = model.getObjectByName('Bip01_' + bone), c = model.getObjectByName('Bip01_' + child);
+    if (!b || !c) throw new Error('Missing bone ' + bone);
+    const from = c.getWorldPosition(new T.Vector3()).sub(b.getWorldPosition(new T.Vector3())).normalize();
+    const turn = new T.Quaternion().setFromUnitVectors(from, new T.Vector3(...dir).normalize());
+    const world = turn.multiply(b.getWorldQuaternion(new T.Quaternion()));
+    b.quaternion.copy(b.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(world));
+  }
+  model.updateMatrixWorld(true);
+  return model;
+}
+const map = (img, colour) => { const t = new T.Texture(img); t.flipY = false; t.anisotropy = 8; if (colour) t.encoding = T.sRGBEncoding; t.needsUpdate = true; return t; };
+const natural = (img, part) => new T.MeshStandardMaterial(part === 'opacity'
+  ? { map: map(img.opacity, true), skinning: true, alphaTest: .4, side: T.DoubleSide, roughness: .8 }
+  : { map: map(img[part], true), normalMap: map(img[part + 'N']), skinning: true, roughness: .78, metalness: 0 });
+/* bronze keeps the face and cloth detail: the colour map is turned grey, then tinted */
+const grey = img => canvas(img.width, img.height, g => { g.filter = 'grayscale(1) contrast(.75) brightness(1.15)'; g.drawImage(img, 0, 0); });
+const cast = (img, part) => new T.MeshStandardMaterial(Object.assign(
+  { color: 0xb0804a, map: map(grey(img[part]), true), skinning: true, roughness: .38, metalness: .8, emissive: 0x1c1107 },
+  part === 'opacity' ? { alphaTest: .4, side: T.DoubleSide } : { normalMap: map(img[part + 'N']) }));
+
+const idol = fit('statue', 3.3, 'y', person('statue', cast, [
+  ['L_UpperArm', 'L_Forearm', [.2, -1, 0]], ['L_Forearm', 'L_Hand', [.06, -1, .16]],
+  ['R_UpperArm', 'R_Forearm', [-.3, -.85, .35]], ['R_Forearm', 'R_Hand', [.3, .8, .45]],
+  ['L_Thigh', 'L_Calf', [.08, -1, 0]], ['R_Thigh', 'R_Calf', [-.08, -1, 0]]
+]));
+idol.position.set(0, 2.1, RZ); S.add(idol);
+{ /* a microphone in the raised hand */
+  idol.updateMatrixWorld(true);
+  const hand = idol.getObjectByName('Bip01_R_Hand').getWorldPosition(new T.Vector3());
+  const iron_ = new T.MeshStandardMaterial({ color: 0x4a3a26, metalness: .8, roughness: .35 });
+  cyl(.035, .03, .3, iron_, hand.x + .06, hand.y + .14, hand.z + .1);
+  const head = new T.Mesh(new T.SphereGeometry(.085, 16, 12), iron_); head.position.set(hand.x + .06, hand.y + .32, hand.z + .1); S.add(head);
+}
+
+/* on his back, head and chest at the car, legs out on the road */
+const fallen = person('victim', natural, [
+  ['L_UpperArm', 'L_Forearm', [1, -.15, 0]], ['L_Forearm', 'L_Hand', [.55, .8, 0]],
+  ['R_UpperArm', 'R_Forearm', [-.65, -.75, 0]], ['R_Forearm', 'R_Hand', [-.15, -1, 0]],
+  ['L_Thigh', 'L_Calf', [.1, -1, 0]], ['L_Calf', 'L_Foot', [.02, -1, 0]],
+  ['R_Thigh', 'R_Calf', [-.35, -1, .08]], ['R_Calf', 'R_Foot', [.08, -1, -.08]],
+  ['Neck', 'Head', [.3, 1, 0]]
+]);
+const stand = fit('victim', 1.8, 'y', fallen), lying = new T.Group(), laid = new T.Group();
+stand.rotation.x = -Math.PI / 2; lying.add(stand);
+{
+  const b = bounds(lying), mid = b.getCenter(new T.Vector3());
+  stand.position.set(-mid.x, -b.min.y + .02, -mid.z);
+}
+laid.add(lying); laid.position.set(VX - .1, 0, VZ + 1.05); laid.rotation.y = .12; S.add(laid);
 
 /* a tipped wheelchair wheel still turning, and a child's bear left in the road */
 const chair = new T.Group();
