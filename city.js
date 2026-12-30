@@ -14,6 +14,14 @@ document.body.append(root);
 const [hud, pad] = root.children, keys = {};
 let done = false, shoot = () => {}, wake = () => {}, press = () => {};
 root.addEventListener('pointerdown', () => wake());
+   function updateAlienFrame(clock, alienMesh, state) {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const { phase, step, open, stride, attack, chew } = state;
+  const verts = buildAlien(phase, step, open, stride, attack, chew, dt);
+  const pos = alienMesh.geometry.attributes.position;
+  pos.array.set(verts);
+  pos.needsUpdate = true;
+}
 
 function onKey(e) {
   if (done) return;
