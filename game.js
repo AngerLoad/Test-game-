@@ -1655,11 +1655,11 @@ function move(dt){
  if(wet&&p.moving)p.noise=Math.min(1,p.noise*1.5);
 
  if(p.moving){
-  p.bob+=dt*(running?13:p.crouching?5:8);
-  footstep-=dt;
+  // One foot lands each time the stride phase passes a multiple of PI.
+  const before=Math.floor(p.bob/PI);
+  p.bob+=Math.hypot(p.x-oldX,p.y-oldY)/(p.crouching?.83:1.02)*PI;
   if(running)stats.ran=true;
-  if(footstep<=0){
-   footstep=running?.28:p.crouching?.72:.48;
+  if(Math.floor(p.bob/PI)>before){
    emit(p.x,p.y,p.crouching?.9:running?10:3.6,"footstep");
    tone(running?62:50,.105,p.crouching?.012:.05,"triangle",29);
    noise(.07,p.crouching?.009:.024,300);
@@ -1667,6 +1667,15 @@ function move(dt){
    if(getArea()==="REACTOR")noise(.17,.05,1400);
   }
  }
+
+ const ease2=rate=>1-Math.exp(-dt*rate);
+ p.sway=(p.sway||0)+((p.moving?1:0)-(p.sway||0))*ease2(8);
+ p.eye=(p.eye??.53)+((p.crouching?.32:.53)-(p.eye??.53))*ease2(10);
+ // Out of breath builds while running and recovers slowly.
+ p.exert=clamp((p.exert||0)+(p.moving&&running?dt*.22:-dt*.1),0,1);
+ p.breath=(p.breath||0)+dt*(1.6+p.exert*4);
+ const turn=clamp(normalize(p.a-(p.lastA??p.a))/dt,-4,4);p.lastA=p.a;
+ p.lag=(p.lag||0)+(turn-(p.lag||0))*ease2(9);
 
  if(p.torch){
   p.battery=Math.max(0,p.battery-dt*.31);
@@ -2714,7 +2723,7 @@ function drawWorld(){
   p.moving?Math.sin(p.bob)*H*.007:
   Math.sin(time*1.8)*H*.002;
  let hz=H*.5+p.pitch*H+bob;
- let cameraHeight=p.crouching?.32:.53;
+ let cameraHeight=p.eye??.53;
  let planeScale=.70;
  let dirX=Math.cos(p.a),dirY=Math.sin(p.a);
  let planeX=-dirY*planeScale,planeY=dirX*planeScale;
@@ -5091,17 +5100,25 @@ function gatherLights(){
 
 // Animation state shared with the raycaster's monster.
 let pose={heading:0,open:0};
+let stepPhase=0,idlePhase=0,stride=0,maw=0,posedAt=0;
 function poseListener(){
  const distance=dist(player,monster);
+ const dt=clamp(time-posedAt,0,.05);posedAt=time;
+ const ease=rate=>1-Math.exp(-dt*rate);
+ let walked=0;
  if(gaitFrom){
   const mx=monster.x-gaitFrom.x,my=monster.y-gaitFrom.y,moved=Math.hypot(mx,my);
-  if(moved>0&&moved<.3){gait+=moved;heading+=normalize(Math.atan2(my,mx)-heading)*.15}
+  if(moved>0&&moved<.3){walked=moved;heading+=normalize(Math.atan2(my,mx)-heading)*ease(10)}
  }else heading=Math.atan2(player.y-monster.y,player.x-monster.x);
  gaitFrom={x:monster.x,y:monster.y};
- if(distance<2.5)heading+=normalize(Math.atan2(player.y-monster.y,player.x-monster.x)-heading)*.2;
+ if(distance<2.5)heading+=normalize(Math.atan2(player.y-monster.y,player.x-monster.x)-heading)*ease(12);
  const hunting=monster.state==="chase";
  const open=bite||distance<1.25?.55+Math.sin(time*12)*.45:hunting?.4:.08+Math.max(0,Math.sin(time*2))*.1;
- alienMesh(beast,time*(hunting?14:6),gait*(hunting?8:11),Math.max(0,open));
+ stepPhase+=walked*12;
+ idlePhase+=dt*(hunting?14:6);
+ if(dt)stride+=((walked>.001?1:0)-stride)*ease(8);
+ maw+=(Math.max(0,open)-maw)*ease(14);
+ alienMesh(beast,idlePhase,stepPhase,maw,stride);
  upload(0,beast);
  const k=.9/500,fx=Math.cos(heading),fy=Math.sin(heading);
  // Model axes: x side, y up, z front.
@@ -5285,8 +5302,12 @@ function viewmodel(camZ,bob,torch){
    player.x+rx*side+fx*f,player.y+ry*side+fy*f,camZ+up,1]);
  };
  const rim=[.07,.2,.24];
- draw(hands[0],place(.77,.87,.4,.7*narrow,.25,.14),rim);
- draw(hands[1],place(.19,.9,.4,.72*narrow,-.12,.75),rim);
+ // Hands trail behind turns and swing side to side with each stride.
+ const calm=$("reduced").checked,p=player;
+ const dx=calm?0:-(p.lag||0)*.012+Math.sin(p.bob)*.012*(p.sway||0);
+ const dy=calm?0:Math.sin(p.breath||0)*(.004+.01*(p.exert||0));
+ draw(hands[0],place(.77+dx,.87+dy,.4,.7*narrow,.25,.14),rim);
+ draw(hands[1],place(.19+dx,.9+dy*.6,.4,.72*narrow,-.12,.75),rim);
 }
 
 return {canvas:out,render,stats:()=>({station:station.filter(inView).reduce((a,c)=>a+c.count/3,0),creature:live[0].count/3})};
@@ -5295,9 +5316,10 @@ return {canvas:out,render,stats:()=>({station:station.filter(inView).reduce((a,c
 /* Draw the 3D view into the 2D canvas; overlays and post effects follow. */
 function drawWorld3D(){
  const p=player;
- const bob=$("reduced").checked?0:p.moving?Math.sin(p.bob)*H*.007:Math.sin(time*1.8)*H*.002;
+ const bob=$("reduced").checked?0:(.5-Math.abs(Math.sin(p.bob)))*H*.012*(p.sway||0)+
+  Math.sin(p.breath||0)*H*(.002+.005*(p.exert||0));
  const hz=H*.5+p.pitch*H+bob;
- const camZ=p.crouching?.32:.53;
+ const camZ=p.eye??.53;
  if(!gl3d.render(hz,camZ,bob))return false;
  view={hz,projection:W/1.4,cameraHeight:camZ};
  // Keep the depth buffer the 2D horror overlay reads.
