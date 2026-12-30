@@ -2683,69 +2683,168 @@ function startBite(phase){
 // Returns true while a cutscene holds the game still.
 function updateBite(dt){
  const b=bite;b.t+=dt;
- if(b.phase==="bleed"||b.phase==="faint"||(b.phase==="hand"&&b.t>1.9))player.battery=0;
+ if(b.phase==="bleed"||b.phase==="faint"||(b.phase==="hand"&&b.t>1.65))player.battery=0;
  if(b.phase==="bleed"){
-  if(b.t>=10){bite={phase:"faint",t:0};return true}
+  if(b.t>=10){bite={phase:"faint",t:0,chomp:-1};return true}
   return false;
  }
  if(b.phase==="faint"){
   if(b.t>2.5)finish("lost","BLOOD LOSS","Your legs give out.\n\nThe clicking comes closer, patient.\n\nHALCYON: Life signs detected: zero.");
   return true;
  }
- // Face the creature, then let it lunge with each bite.
+
+ // Lock the camera on the Listener, but let the impact pull the view off-axis.
  const angle=Math.atan2(monster.y-player.y,monster.x-player.x);
- player.a+=normalize(angle-player.a)*Math.min(1,dt*9);
- player.pitch*=Math.exp(-dt*6);
- const lunge=b.t>1?Math.abs(Math.sin((b.t-1)*6)):0;
- let r=.95-lunge*.28;
+ const ease=1-Math.exp(-dt*10);
+ player.a+=normalize(angle-player.a)*ease;
+ const handPhase=b.phase==="hand";
+ const elapsed=handPhase?b.t:Math.max(0,b.t+.35);
+ const prep=clamp((elapsed-.18)/.62,0,1);
+ const smooth=prep*prep*(3-2*prep);
+ const pulse=Math.abs(Math.sin((elapsed-.9)*7.2));
+ const lunge=handPhase?
+  (elapsed<.82?smooth*.85:.25+.75*pulse):
+  .22+.78*Math.pow(pulse,1.2);
+ const targetPitch=handPhase?-.015-lunge*.075:-.035-lunge*.055;
+ player.pitch+=(targetPitch-player.pitch)*Math.min(1,dt*7);
+
+ let r=.98-lunge*.38;
  while(r>.3&&!canStand(player.x+Math.cos(angle)*r,player.y+Math.sin(angle)*r,.05))r-=.05;
- monster.x=player.x+Math.cos(angle)*r;monster.y=player.y+Math.sin(angle)*r;
- const count=Math.floor((b.t-1)*6/PI);
- if(b.t>1&&count>b.chomp){
-  b.chomp=count;shake=.8;
-  noise(.18,.18,700);tone(90,.2,.16,"square",40);
+ monster.x=player.x+Math.cos(angle)*r;
+ monster.y=player.y+Math.sin(angle)*r;
+
+ const count=Math.floor((elapsed-.98)*7.2/PI);
+ if(elapsed>.98&&count>b.chomp){
+  b.chomp=count;
+  shake=Math.max(shake,.72+lunge*.22);
+  noise(.22,.2,850);tone(76,.22,.18,"square",36);
  }
  if(b.phase==="hand"&&b.t>3.6){
   bite={phase:"bleed",t:0,chomp:-1};
   player.torch=false;
+  player.pitch*=.55;
  }
- if(b.phase==="eaten"&&b.t>3.5)finish("lost","DEVOURED","It does not let go.\n\nThe last thing you hear is your own voice:\n\n“Adrian, you made it.”\n\nHALCYON: Life signs detected: zero.");
+ if(b.phase==="eaten"&&b.t>3.5)
+  finish("lost","DEVOURED","It does not let go.\n\nThe last thing you hear is your own voice:\n\n“Adrian, you made it.”\n\nHALCYON: Life signs detected: zero.");
  return true;
 }
 
+function drawBiteStump(bob,b){
+ const u=Math.min(W/760,H/430),t=b.t;
+ ctx.save();
+ ctx.translate(W*.725,H*.84+bob);
+ ctx.scale(u,u);
+ ctx.rotate(-.23+Math.sin(t*5)*.012);
+ // Torn dive-suit sleeve and the reinforced cuff.
+ const sleeve=ctx.createLinearGradient(-35,0,42,90);
+ sleeve.addColorStop(0,"#0d1b22");sleeve.addColorStop(.48,"#263f48");sleeve.addColorStop(1,"#101c22");
+ ctx.fillStyle=sleeve;
+ ctx.beginPath();ctx.moveTo(-34,0);ctx.lineTo(-39,18);ctx.lineTo(-34,103);
+ ctx.lineTo(34,106);ctx.lineTo(41,16);ctx.lineTo(31,-4);ctx.closePath();ctx.fill();
+ ctx.fillStyle="#425e64";ctx.fillRect(-36,7,75,13);
+ ctx.fillStyle="#14282f";ctx.fillRect(-35,18,72,5);
+ ctx.strokeStyle="#6c8585";ctx.lineWidth=2;
+ ctx.beginPath();ctx.moveTo(-32,28);ctx.lineTo(-28,92);ctx.moveTo(29,27);ctx.lineTo(27,91);ctx.stroke();
+ for(let i=0;i<5;i++){
+  ctx.fillStyle=i%2?"#182c34":"#334c53";
+  ctx.fillRect(-25+i*12,42,5,37);
+ }
+ // Jagged fabric and a dark, stylised wound rim.
+ ctx.fillStyle="#571015";
+ ctx.beginPath();ctx.moveTo(-35,8);
+ for(let i=0;i<=10;i++){
+  const x=-35+i*7;
+  ctx.lineTo(x,5+(i%2?-11-hash(i,71)*8:7));
+ }
+ ctx.lineTo(37,18);ctx.lineTo(-35,18);ctx.closePath();ctx.fill();
+ const wound=ctx.createRadialGradient(0,6,2,0,6,31);
+ wound.addColorStop(0,"#250407");wound.addColorStop(.55,"#7b1118");wound.addColorStop(1,"#401016");
+ ctx.fillStyle=wound;
+ ctx.beginPath();ctx.ellipse(1,7,29,12,.03,0,TAU);ctx.fill();
+ // Two small ivory bone splinters, kept graphic rather than photoreal.
+ ctx.lineCap="round";
+ ctx.strokeStyle="#eadcb9";ctx.lineWidth=6;
+ ctx.beginPath();ctx.moveTo(-12,5);ctx.lineTo(-7,-10);ctx.moveTo(10,7);ctx.lineTo(17,-7);ctx.stroke();
+ ctx.strokeStyle="#fff0d2";ctx.lineWidth=2;
+ ctx.beginPath();ctx.moveTo(-12,4);ctx.lineTo(-7,-8);ctx.moveTo(10,6);ctx.lineTo(17,-5);ctx.stroke();
+ ctx.fillStyle="#b8a47d";
+ for(let i=0;i<4;i++){
+  const x=-22+i*14;
+  ctx.beginPath();ctx.ellipse(x,2+hash(i,72)*5,2.5,1.6,0,0,TAU);ctx.fill();
+ }
+ // Blood threads crawl down the sleeve and gather at the cuff.
+ for(let i=0;i<7;i++){
+  const phase=(t*.72+hash(i,73))%1, x=-28+i*9;
+  const len=9+phase*54;
+  ctx.strokeStyle=`rgba(107,5,12,${.8*(1-phase*.25)})`;
+  ctx.lineWidth=1.5+hash(i,74)*2;
+  ctx.beginPath();ctx.moveTo(x,13);ctx.bezierCurveTo(x-3,23,x+4,30+len*.35,x+Math.sin(t*3+i)*3,13+len);ctx.stroke();
+  ctx.fillStyle="rgba(112,4,10,.85)";
+  ctx.beginPath();ctx.ellipse(x+Math.sin(t*3+i)*3,13+len,2,4+phase*3,0,0,TAU);ctx.fill();
+ }
+ ctx.restore();
+}
+
 function drawBite(bob){
- const b=bite,half=(x,draw)=>{ctx.save();ctx.beginPath();ctx.rect(x,0,W/2,H);ctx.clip();draw();ctx.restore()};
- half(0,()=>drawHands(bob));
- const reach=b.phase==="hand"?clamp(b.t,0,1):0;
- if(b.phase==="hand"&&b.t<1.9){
-  // The torch hand is dragged into its jaws.
+ const b=bite;
+ const half=(draw)=>{ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();draw();ctx.restore()};
+ half(()=>drawScanner(bob));
+ const u=Math.min(W/760,H/430),t=b.t;
+ if(b.phase==="hand"){
+  const pull=clamp((t-.12)/1.35,0,1);
+  const tear=clamp((t-1.15)/.5,0,1);
+  const recoil=Math.sin(t*25)*(.01+pull*.045);
   ctx.save();
-  ctx.translate(-W*.27*reach,-H*.3*reach);
-  drawHands(bob);
+  ctx.globalAlpha=1-tear;
+  ctx.translate(-W*(.025+pull*.22),-H*(.01+pull*.24)+Math.sin(t*17)*H*.008);
+  ctx.rotate(-recoil);
+  drawTorchHand(bob+Math.sin(t*18)*H*.004,1);
   ctx.restore();
- }else if(b.phase!=="eaten"){
-  // What is left: a torn sleeve.
-  const u=Math.min(W/760,H/430);
-  ctx.save();ctx.translate(W*.72,H*.84+bob);ctx.scale(u,u);ctx.rotate(-.25);
-  ctx.fillStyle="#14252d";ctx.fillRect(-36,0,78,110);
-  ctx.fillStyle="#b3141c";
-  ctx.beginPath();ctx.moveTo(-36,4);
-  for(let i=0;i<=8;i++)ctx.lineTo(-36+i*9.75,i%2?-20-hash(i,61)*14:2);
-  ctx.lineTo(42,14);ctx.lineTo(-36,14);ctx.fill();
-  ctx.fillStyle="#8d0b10";
-  for(let i=0;i<6;i++){const t=(time*.9+hash(i,62))%1;ctx.fillRect(-28+i*12,8+t*t*90,3,6+t*8)}
-  ctx.restore();
+
+  // The pull tears the cuff in a fast, two-beat snap.
+  if(t>.9&&t<2.35){
+   const flash=Math.max(0,1-Math.abs(t-1.28)/.32);
+   ctx.fillStyle=`rgba(255,218,190,${flash*.24})`;ctx.fillRect(0,0,W,H);
+   ctx.save();ctx.translate(W*.79,H*.81);ctx.scale(u,u);
+   ctx.strokeStyle=`rgba(185,18,24,${.55+flash*.35})`;ctx.lineWidth=3;
+   ctx.beginPath();ctx.moveTo(-38,0);ctx.lineTo(-51,-10);ctx.lineTo(-35,8);ctx.lineTo(-21,-5);
+   ctx.lineTo(-8,9);ctx.lineTo(5,-8);ctx.lineTo(19,9);ctx.lineTo(36,-5);ctx.stroke();
+   ctx.restore();
+  }
+  if(t>1.35)drawBiteStump(bob,b);
+ }else{
+  drawBiteStump(bob,b);
  }
- // Blood spray and splatter on the visor.
- const wet=b.phase==="hand"?clamp(b.t-1,0,1):1;
- for(let i=0;i<70;i++){
-  if(i/70>wet)break;
-  ctx.fillStyle=`rgba(${90+hash(i,63)*60|0},0,4,${.45+hash(i,64)*.4})`;
-  const burst=b.phase==="bleed"||b.phase==="faint"?1:(b.t*1.7+hash(i,65))%1;
-  const x=W*(.53+(hash(i,66)-.5)*burst*1.2),y=H*(.58+(hash(i,67)-.6)*burst);
-  ctx.beginPath();ctx.ellipse(x,y,1+hash(i,68)**3*9,1+hash(i,69)**3*13,0,0,TAU);ctx.fill();
+
+ // Tiny ivory fragments kick away at the instant of the first tear.
+ if(b.phase==="hand"&&t>1.15&&t<2.25){
+  const age=clamp((t-1.15)/1.1,0,1);
+  for(let i=0;i<7;i++){
+   const a=hash(i,76)*TAU+age*1.8,reach=(12+hash(i,77)*52)*age;
+   ctx.save();ctx.translate(W*.76+Math.cos(a)*reach*u,H*.81+Math.sin(a)*reach*u);
+   ctx.rotate(a+age*4);
+   ctx.fillStyle=i%2?"#d6c7a4":"#f2e5c7";
+   ctx.fillRect(-2*u,-.8*u,(5+hash(i,78)*8)*u,2.1*u);
+   ctx.restore();
+  }
  }
- // Vision closes in as blood is lost.
+
+ // Blood on the visor: clustered impact droplets, then slow vertical smears.
+ const wet=b.phase==="hand"?clamp((t-.82)/.55,0,1):1;
+ for(let i=0;i<84;i++){
+  if(i/84>wet)break;
+  const seedX=hash(i,66),seedY=hash(i,67),burst=b.phase==="bleed"||b.phase==="faint"?1:clamp((t-1)*1.2+hash(i,65)*.22,0,1);
+  const x=W*(.53+(seedX-.5)*burst*1.2),y=H*(.58+(seedY-.6)*burst);
+  const size=1+hash(i,68)**3*10;
+  ctx.fillStyle=`rgba(${75+hash(i,63)*65|0},${hash(i,79)*4|0},${hash(i,80)*5|0},${.35+hash(i,64)*.48})`;
+  ctx.beginPath();ctx.ellipse(x,y,size*.72,size*(1.1+hash(i,69)),hash(i,81)*.6,0,TAU);ctx.fill();
+  if(i%9===0&&wet>.3){
+   ctx.strokeStyle=`rgba(94,5,10,${.35+wet*.35})`;ctx.lineWidth=1+size*.14;
+   ctx.beginPath();ctx.moveTo(x,y+size);ctx.lineTo(x+Math.sin(time*2+i)*2,y+size*(3+hash(i,82)*4));ctx.stroke();
+  }
+ }
+
+ // Vision closes in as blood is lost; reduced-flash mode keeps the pulse static.
  const lost=b.phase==="bleed"?b.t/10*.6:b.phase==="faint"?.6+b.t/2.5*.4:b.phase==="eaten"?clamp((b.t-2)/1.5,0,1):0;
  const pulse=$("noflash").checked?0:Math.sin(time*7)*.06;
  const g=ctx.createRadialGradient(W/2,H/2,H*.1,W/2,H/2,W*.65);
@@ -3311,6 +3410,19 @@ function buildListener(step,open,breath){
 }
 
 let gait=0,gaitFrom=null,heading=0,view;
+function listenerAction(){
+ const windup=monster.windup>0?clamp(1-monster.windup/.55,0,1):0;
+ if(!bite)return {attack:windup*.9,chew:0};
+ const t=bite.t||0;
+ if(bite.phase==="hand"){
+  const gather=clamp(t/.72,0,1);
+  const snap=t>.92?Math.abs(Math.sin((t-.92)*7.2)):0;
+  return {attack:clamp(.2+gather*.38+snap*.52,0,1),chew:t>1?Math.abs(Math.sin((t-.95)*7.2)):0};
+ }
+ if(bite.phase==="eaten")
+  return {attack:.62+.16*Math.sin(t*5),chew:.42+.58*Math.abs(Math.sin(t*7.2))};
+ return {attack:.05,chew:0};
+}
 function drawMonster(distance,sonar,faint){
  if(gaitFrom){
   const mx=monster.x-gaitFrom.x,my=monster.y-gaitFrom.y,moved=Math.hypot(mx,my);
@@ -3328,8 +3440,9 @@ function drawMonster(distance,sonar,faint){
  const place=v=>project(monster.x+(fx*v[2]-fy*v[0])*k,monster.y+(fy*v[2]+fx*v[0])*k,v[1]*k*(mirror?-.82:1),hz,projection,cameraHeight);
  const light=clamp((player.torch&&player.battery>0?1.35:.75)-distance*.09,.25,1.3);
 
+ const action=listenerAction();
  const list=[];
- for(const {p,colour} of buildAlien(time*(hunting?14:6),gait*(hunting?8:11),Math.max(0,open))){
+ for(const {p,colour} of buildAlien(time*(hunting?14:6),gait*(hunting?8:11),Math.max(0,open),1,action.attack,action.chew)){
   const q=p.map(place);
   if(q.includes(null))continue;
   const f=(q[0].f+q[1].f+q[2].f)/3,sx=(q[0].x+q[1].x+q[2].x)/3|0;
@@ -3358,46 +3471,48 @@ function drawMonster(distance,sonar,faint){
  ctx.restore();
 }
 
-function drawHands(bob){
+function drawTorchHand(bob,alpha=1){
  ctx.save();
- let scale=Math.min(W/760,H/430);
+ ctx.globalAlpha*=alpha;
+ const scale=Math.min(W/760,H/430);
  ctx.translate(W*.79,H*.93+bob);
  ctx.scale(scale,scale);
  ctx.rotate(-.18);
 
- // Dive suit and glove.
- ctx.fillStyle="#14252d";
- ctx.beginPath();ctx.moveTo(-42,85);ctx.lineTo(-35,-13);
- ctx.lineTo(31,-18);ctx.lineTo(80,85);ctx.closePath();ctx.fill();
-
+ // Dive suit cuff, layered glove plates and stitching.
+ const arm=ctx.createLinearGradient(-42,-20,45,86);
+ arm.addColorStop(0,"#0c1b21");arm.addColorStop(.5,"#2a424a");arm.addColorStop(1,"#101e24");
+ ctx.fillStyle=arm;
+ ctx.beginPath();ctx.moveTo(-42,85);ctx.lineTo(-35,-13);ctx.lineTo(31,-18);ctx.lineTo(80,85);ctx.closePath();ctx.fill();
  ctx.fillStyle="#2c464c";ctx.fillRect(-33,-8,68,35);
  ctx.fillStyle="#49616a";ctx.fillRect(-34,16,69,6);
  ctx.fillStyle="#21383f";
  ctx.beginPath();ctx.ellipse(0,-27,31,34,0,0,TAU);ctx.fill();
-
  for(let i=0;i<4;i++){
   ctx.fillStyle=i%2?"#365159":"#2e454e";
   ctx.fillRect(-28+i*2,-50+i*10,45,9);
-  ctx.strokeStyle="#1b3034";
-  ctx.strokeRect(-28+i*2,-50+i*10,45,9);
+  ctx.strokeStyle="#1b3034";ctx.strokeRect(-28+i*2,-50+i*10,45,9);
+ }
+ ctx.strokeStyle="#789198";ctx.lineWidth=1;
+ for(let i=0;i<5;i++){
+  ctx.beginPath();ctx.moveTo(-27+i*13,23);ctx.lineTo(-23+i*13,45);ctx.stroke();
  }
 
- // Torch tube.
+ // Torch tube with machined grip grooves and an enamel head.
  ctx.fillStyle="#0e2026";ctx.fillRect(-16,-105,32,82);
  ctx.fillStyle="#52676b";ctx.fillRect(-11,-97,20,58);
  ctx.fillStyle="#223a40";
  for(let i=0;i<6;i++)ctx.fillRect(-16,-89+i*7,32,3);
-
  ctx.fillStyle="#344e58";ctx.fillRect(-23,-123,46,35);
  ctx.fillStyle="#61868d";ctx.fillRect(-24,-120,48,5);
  ctx.fillStyle="#10212a";ctx.fillRect(-24,-127,48,8);
- ctx.fillStyle=player.torch?"#b4f1ed":"#425b60";
- ctx.fillRect(-19,-127,38,5);
- ctx.fillStyle=player.battery>20?"#6ef3bb":"#ff725d";
- ctx.fillRect(11,-75,4,9);
+ ctx.fillStyle=player.torch?"#b4f1ed":"#425b60";ctx.fillRect(-19,-127,38,5);
+ ctx.fillStyle=player.battery>20?"#6ef3bb":"#ff725d";ctx.fillRect(11,-75,4,9);
  ctx.restore();
+}
 
- // Wrist-mounted echo scanner.
+function drawScanner(bob){
+ const scale=Math.min(W/760,H/430);
  ctx.save();
  ctx.translate(W*.16,H*.95+bob*.6);
  ctx.scale(scale,scale);ctx.rotate(.18);
@@ -3405,17 +3520,18 @@ function drawHands(bob){
  ctx.fillStyle="#3d5559";ctx.fillRect(-41,-53,82,72);
  ctx.fillStyle="#03151d";ctx.fillRect(-35,-47,70,60);
  ctx.strokeStyle="#4ea5ad";ctx.lineWidth=1;
- for(let r of [8,15,23]){
-  ctx.beginPath();ctx.arc(0,-18,r,0,TAU);ctx.stroke();
- }
+ for(let r of [8,15,23]){ctx.beginPath();ctx.arc(0,-18,r,0,TAU);ctx.stroke()}
  ctx.strokeStyle=sonarCD>0?"#54767a":"#7ffafe";
  ctx.beginPath();ctx.moveTo(0,-18);
- ctx.lineTo(Math.cos(time*2)*22,-18+Math.sin(time*2)*22);
- ctx.stroke();
- ctx.fillStyle="#98e1dc";ctx.font="8px monospace";
- ctx.textAlign="center";
+ ctx.lineTo(Math.cos(time*2)*22,-18+Math.sin(time*2)*22);ctx.stroke();
+ ctx.fillStyle="#98e1dc";ctx.font="8px monospace";ctx.textAlign="center";
  ctx.fillText(sonarCD>0?"CHARGING":"ECHO READY",0,9);
  ctx.restore();
+}
+
+function drawHands(bob){
+ drawTorchHand(bob,1);
+ drawScanner(bob);
 }
 
 /* ==========================================================
@@ -4811,7 +4927,8 @@ const FX={
  dust:(x,y,z,n=14)=>spray(x,y,z,n,{speed:.45,up:[.02,.22],life:[.6,1.4],size:.05,colour:[.45,.52,.55,.28],gravity:.15,add:false,drag:2.5}),
  debris:(x,y,z,n=10)=>spray(x,y,z,n,{speed:.9,up:[.4,1.4],life:[.6,1.3],size:.014,colour:[.2,.24,.26,1],gravity:3.6,add:false}),
  splash:(x,y,n=34)=>spray(x,y,.02,n,{speed:.55,up:[.35,1.2],life:[.25,.6],size:.008,colour:[.62,.86,.95,.85],gravity:3.8,streak:.03}),
- blood:(x,y,z,n=60)=>spray(x,y,z,n,{speed:.8,up:[-.1,1.1],life:[.35,.9],size:.018,colour:[.42,0,.02,.95],gravity:3.4,streak:.025,add:false}),
+ blood:(x,y,z,n=60)=>spray(x,y,z,n,{speed:1.05,up:[-.16,1.35],life:[.35,.95],size:.021,colour:[.48,.012,.025,.98],gravity:3.5,streak:.035,add:false,drag:.45}),
+ bones:(x,y,z,n=12)=>spray(x,y,z,n,{speed:.82,up:[.28,1.25],life:[.48,1.05],size:.009,colour:[.88,.79,.61,.98],gravity:3.2,streak:.072,add:false,drag:.35}),
  motes:(x,y,z,colour,n=60)=>spray(x,y,z,n,{speed:.7,up:[0,.9],life:[.5,1.2],size:.012,colour,gravity:-.25,drag:2})
 };
 function ring(x,y,colour,speed,life,strength=1){
@@ -4887,7 +5004,11 @@ function watchGame(){
  watch.state=monster.state;
  if(bite&&bite.chomp>watch.chomp){
   const x=player.x+Math.cos(player.a)*.42,y=player.y+Math.sin(player.a)*.42,z=player.crouching?.24:.42;
-  FX.blood(x,y,z);flashAt(x,y,z,[5,.2,.1],.2,1.6);
+  // Each completed jaw snap throws a blood fan and a few pale bone splinters.
+  FX.blood(x,y,z,54);FX.bones(x,y,z,10);FX.debris(x,y,z,5);
+  ring(x,y,[.5,.025,.035],1.9,.65,.9);
+  flashAt(x,y,z,[5,.12,.08],.16,1.4);
+  jolt(.2);
  }
  watch.chomp=bite?bite.chomp:-1;
 }
@@ -5161,7 +5282,8 @@ function poseListener(){
  idlePhase+=dt*(hunting?14:6);
  if(dt)stride+=((walked>.001?1:0)-stride)*ease(8);
  maw+=(Math.max(0,open)-maw)*ease(14);
- alienMesh(beast,idlePhase,stepPhase,maw,stride);
+ const action=listenerAction();
+ alienMesh(beast,idlePhase,stepPhase,maw,stride,action.attack,action.chew);
  upload(0,beast);
  const k=.9/500,fx=Math.cos(heading),fy=Math.sin(heading);
  // Model axes: x side, y up, z front.
