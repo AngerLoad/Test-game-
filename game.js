@@ -755,7 +755,174 @@ function getArea(){
 }
 
 /* ==========================================================
-   PROCEDURAL SOUND
+   
+/* ==========================================================
+   IMMERSIVE HORROR SOUND EFFECTS
+   Procedural audio — no external sound downloads required
+========================================================== */
+
+const HorrorSFX = (() => {
+    let audio = null;
+    let master = null;
+    let lastStep = 0;
+
+    function init() {
+        if (audio) {
+            if (audio.state === "suspended") audio.resume();
+            return;
+        }
+
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+
+        audio = new AC();
+        master = audio.createGain();
+        master.gain.value = 0.55;
+        master.connect(audio.destination);
+    }
+
+    function tone(freq, duration, volume = 0.12, type = "sine", endFreq = null) {
+        if (!audio || !master) return;
+
+        const now = audio.currentTime;
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+
+        if (endFreq) {
+            osc.frequency.exponentialRampToValueAtTime(
+                Math.max(1, endFreq), now + duration
+            );
+        }
+
+        gain.gain.setValueAtTime(volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(master);
+
+        osc.start(now);
+        osc.stop(now + duration);
+    }
+
+    function noise(duration, volume = 0.1, filterFreq = 1200) {
+        if (!audio || !master) return;
+
+        const length = Math.floor(audio.sampleRate * duration);
+        const buffer = audio.createBuffer(1, length, audio.sampleRate);
+        const data = buffer.getChannelData(0);
+
+        for (let i = 0; i < length; i++) {
+            data[i] = Math.random() * 2 - 1;
+        }
+
+        const source = audio.createBufferSource();
+        const filter = audio.createBiquadFilter();
+        const gain = audio.createGain();
+
+        source.buffer = buffer;
+        filter.type = "lowpass";
+        filter.frequency.value = filterFreq;
+
+        gain.gain.setValueAtTime(volume, audio.currentTime);
+        gain.gain.exponentialRampToValueAtTime(
+            0.001, audio.currentTime + duration
+        );
+
+        source.connect(filter);
+        filter.connect(gain);
+        gain.connect(master);
+        source.start();
+    }
+
+    return {
+        init,
+
+        setVolume(value) {
+            if (master) master.gain.value = value;
+        },
+
+        footstep(running = false, crouching = false) {
+            if (!audio) return;
+
+            const now = audio.currentTime;
+            const interval = crouching ? 0.65 : running ? 0.28 : 0.43;
+
+            if (now - lastStep < interval) return;
+            lastStep = now;
+
+            const strength = crouching ? 0.035 : running ? 0.13 : 0.075;
+
+            tone(
+                running ? 75 : 105,
+                0.09,
+                strength,
+                "triangle",
+                35
+            );
+
+            noise(0.055, strength * 0.55, 450);
+        },
+
+        pickup() {
+            tone(620, 0.12, 0.12, "sine", 900);
+            tone(920, 0.2, 0.08, "sine", 1250);
+        },
+
+        generator() {
+            tone(38, 1.8, 0.22, "sawtooth", 65);
+            tone(55, 2.2, 0.12, "triangle", 90);
+            noise(1.4, 0.13, 350);
+        },
+
+        generatorRunning() {
+            tone(48, 0.9, 0.035, "sawtooth", 42);
+            tone(96, 0.6, 0.018, "sine", 105);
+        },
+
+        switchClick() {
+            noise(0.045, 0.12, 2200);
+            tone(180, 0.08, 0.07, "square", 80);
+        },
+
+        door() {
+            noise(0.55, 0.12, 500);
+            tone(75, 0.5, 0.11, "sawtooth", 35);
+        },
+
+        sonar() {
+            tone(1100, 0.65, 0.12, "sine", 180);
+            tone(550, 0.8, 0.06, "sine", 90);
+        },
+
+        enemy() {
+            tone(75, 0.7, 0.12, "sawtooth", 28);
+            noise(0.7, 0.1, 280);
+        },
+
+        attack() {
+            noise(0.3, 0.3, 1800);
+            tone(95, 0.4, 0.25, "sawtooth", 25);
+        },
+
+        heartbeat() {
+            tone(65, 0.16, 0.16, "sine", 35);
+            setTimeout(() => tone(55, 0.2, 0.12, "sine", 30), 180);
+        },
+
+        flashlight() {
+            tone(1100, 0.045, 0.07, "square", 500);
+        },
+
+        impact() {
+            noise(0.18, 0.22, 900);
+            tone(48, 0.25, 0.18, "triangle", 25);
+        }
+    };
+})();
+
 ========================================================== */
 
 let audio=null,master=null,ambient=null,muted=false;
