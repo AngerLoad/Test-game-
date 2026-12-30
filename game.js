@@ -1416,7 +1416,7 @@ function interact(){
    LISTENER AI
 ========================================================== */
 
-function findPath(start,target){
+function findPath(start,target,avoid=true){
  const sx=Math.floor(start.x),sy=Math.floor(start.y);
  const gx=Math.floor(target.x),gy=Math.floor(target.y);
  const startId=sy*MW+sx,goal=gy*MW+gx;
@@ -1433,11 +1433,11 @@ function findPath(start,target){
    let nx=x+dx,ny=y+dy;
    if(wall(nx+.5,ny+.5))continue;
    let k=ny*MW+nx;
-   if(prev[k]!==-1)continue;
+   if(prev[k]!==-1||(avoid&&k!==goal&&blocked(nx+.5,ny+.5)))continue;
    prev[k]=id;q.push(k);
   }
  }
- if(prev[goal]===-1)return [];
+ if(prev[goal]===-1)return avoid?findPath(start,target,false):[];
  let route=[],cur=goal;
  while(cur!==startId){
   route.push({x:cur%MW+.5,y:Math.floor(cur/MW)+.5});
@@ -1457,7 +1457,11 @@ function setState(state,target,timer){
 }
 
 function patrol(){
- const choices=sectors.filter(s=>dist(s,monster)>4);
+ let choices=sectors.filter(s=>dist(s,monster)>4);
+ if((monster.quiet||0)>(difficulty==="hard"?25:difficulty==="easy"?70:45)){
+  const near=choices.filter(s=>dist(s,player)>3&&dist(s,player)<9);
+  if(near.length)choices=near;
+ }
  setState("patrol",choose(choices.length?choices:sectors),24);
 }
 
@@ -1500,7 +1504,10 @@ function updateMonster(dt){
  }
  events=[];
 
- if(strongest&&m.state!=="retreat"){
+ m.quiet=m.state==="chase"?0:(m.quiet||0)+dt;
+ m.recover=Math.max(0,(m.recover||0)-dt);
+ m.pause=Math.max(0,(m.pause||0)-dt);
+ if(strongest&&(m.state!=="retreat"||strongest.kind==="decoy")){
   if(strongest.kind==="decoy"||m.state!=="chase"){
    setState("investigate",strongest,16);
    if(strongest.kind==="decoy")m.chaseCooldown=3.5;
@@ -1525,7 +1532,7 @@ function updateMonster(dt){
   (sonarAge<.5&&distance<5)
  )||spotted;
 
- if(canHear&&m.state!=="retreat"){
+ if(canHear&&(m.state!=="retreat"||spotted||distance<2)){
   if(m.state!=="chase"){
    stats.chases++;
    tone(78,.48,.12,"sawtooth",36);
@@ -1533,6 +1540,8 @@ function updateMonster(dt){
   m.state="chase";
   m.target={x:player.x,y:player.y};
   m.lastSeen={...m.target};
+  m.heading={x:player.vx||0,y:player.vy||0};
+  m.pause=0;
   m.timer=4.8;
   if(m.repath>.25)m.repath=.25;
  }
@@ -1542,7 +1551,9 @@ function updateMonster(dt){
    m.target={x:player.x,y:player.y};m.timer=4.8;
   }
   if(m.timer<=0||hidden){
-   setState("search",m.lastSeen||m,5);
+   const last=m.lastSeen||m,v=m.heading||{x:0,y:0};
+   const guess={x:last.x+v.x*1.1,y:last.y+v.y*1.1};
+   setState("search",wall(guess.x,guess.y)?last:guess,9);
   }
  }
 
@@ -1563,23 +1574,33 @@ function updateMonster(dt){
    const far=sectors.filter(s=>dist(s,player)>9);
    setState("retreat",choose(far.length?far:sectors),7);
   }else if(!m.target||dist(m,m.target)<.5){
-   let closeLockers=lockers.filter(l=>dist(m,l)<5);
-   let opts=closeLockers.length?closeLockers:
-    sectors.filter(s=>dist(m,s)<7);
-   if(opts.length){
-    let t=choose(opts);
-    m.target={x:t.x,y:t.y};
-    m.repath=0;
+   // Stop to listen, then try a nearby spot. Sometimes it opens lockers.
+   m.pause=rand(.5,1.4);
+   const odds=difficulty==="easy"?.08:difficulty==="hard"?.3:.18;
+   const near=lockers.filter(l=>dist(m,l)<5);
+   if(near.length&&Math.random()<odds){
+    const l=choose(near);
+    m.target={x:l.x,y:l.y};m.huntLocker=l;
+   }else{
+    const x=m.x+rand(-4,4),y=m.y+rand(-4,4);
+    m.target=canStand(x,y)?{x,y}:{...choose(sectors.filter(a=>dist(m,a)<8).concat([{x:m.x,y:m.y}]))};
    }
+   m.repath=0;
   }
  }
 
  if(m.state==="retreat"&&m.timer<=0)patrol();
 
  if(m.state==="patrol"&&
-  (!m.target||dist(m,m.target)<.6||m.timer<=0))patrol();
+  (!m.target||dist(m,m.target)<.6||m.timer<=0)){
+  if(Math.random()<.5)m.pause=rand(.8,2);
+  patrol();
+ }
 
  if(!m.target)patrol();
+
+ if(m.huntLocker&&dist(m,m.huntLocker)<.8&&!hidden)m.huntLocker=null;
+ if(m.pause>0&&m.state!=="chase")m.face=(m.face||0)+Math.sin(time*2.5)*dt*2.5;
 
  if(m.repath<=0){
   m.path=findPath(m,m.target);
@@ -1599,6 +1620,9 @@ function updateMonster(dt){
 
   speed*=difficulty==="easy"?.72:difficulty==="hard"?1.25:1;
   speed*=power?1.12:1;
+  // Mercy after repeated chases; halt while listening, winding up or recovering.
+  speed*=1-Math.min(.12,Math.max(0,stats.chases-3)*.03);
+  if((m.pause>0&&m.state!=="chase")||m.windup>0||m.recover>0)speed=0;
   if(bite&&bite.phase==="bleed"&&bite.t<3)speed=0;
   if(d>.01){
    let v=Math.min(d,speed*dt);
@@ -1609,8 +1633,27 @@ function updateMonster(dt){
   }
  }
 
- if(!hidden&&dist(m,player)<.48&&lineClear(m,player)){
-  if(!bite)startBite("hand");
+ // Stuck check: trying to travel but going nowhere means pick a new route.
+ m.stuckTime=(m.stuckTime||0)+dt;
+ if(m.stuckTime>3){
+  if(m.anchor&&dist(m,m.anchor)<.2&&!(m.pause>0||m.recover>0))patrol();
+  m.anchor={x:m.x,y:m.y};m.stuckTime=0;
+ }
+
+ if(!bite){
+  const reach=!hidden&&lineClear(m,player)?dist(m,player):9;
+  if(m.windup>0){
+   m.windup-=dt;
+   if(m.windup<=0){
+    if(reach<.75)startBite("hand");
+    else m.recover=1.3;
+   }
+  }else if(reach<.9&&!(m.recover>0)){
+   m.windup=difficulty==="easy"?.6:difficulty==="hard"?.3:.45;
+   tone(240,.4,.16,"sawtooth",70);
+  }
+ }else if(!hidden&&dist(m,player)<.48&&lineClear(m,player)){
+  if(!bite);
   else if(bite.phase==="bleed"&&bite.t>3)startBite("eaten");
  }
 }
