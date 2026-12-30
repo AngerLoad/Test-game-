@@ -4,7 +4,7 @@ function _smooth(c, t, r, dt) {
   return c + (t - c) * (1 - Math.exp(-r * dt));
 }
 
-function buildAlien(phase, step = 0, open = 0, stride = 0, attack = 0, chew = 0, dt = 1 / 60) {
+export function buildAlien(phase, step = 0, open = 0, stride = 0, attack = 0, chew = 0, dt = 1 / 60) {
   const s = ALIEN_STATE;
   const attackRise = Math.max(0, attack - s.prevAttack);
   s.prevAttack = attack;
@@ -65,4 +65,12 @@ function buildAlien(phase, step = 0, open = 0, stride = 0, attack = 0, chew = 0,
     out[i] = x; out[i + 1] = y; out[i + 2] = z;
   }
   return out;
+}
+
+export function updateAlienMesh(alienMesh, phase, step, open, stride, attack, chew, dt) {
+  const verts = buildAlien(phase, step, open, stride, attack, chew, dt);
+  const pos = alienMesh.geometry.attributes.position;
+  pos.array.set(verts);
+  pos.needsUpdate = true;
+  return verts;
 }
