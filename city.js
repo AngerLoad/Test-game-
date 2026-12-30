@@ -34,9 +34,9 @@ for (const [k, label] of [['a', '◀'], ['w', 'Walk'], [' ', 'Fire'], ['s', 'Bac
   pad.append(b);
 }
 
-const load = path => new Promise((ok, fail) => {
+const load = (path, local) => new Promise((ok, fail) => {
   const s = document.createElement('script');
-  s.src = 'https://cdn.jsdelivr.net/npm/three@0.128.0/' + path;
+  s.src = local ? path : 'https://cdn.jsdelivr.net/npm/three@0.128.0/' + path;
   s.onload = ok;
   s.onerror = () => fail(new Error('Could not load ' + path));
   document.head.append(s);
@@ -51,12 +51,16 @@ function failed(e) {
 (async () => {
   await load('build/three.min.js');
   for (const p of ['objects/Reflector', 'shaders/CopyShader', 'shaders/LuminosityHighPassShader', 'shaders/FXAAShader',
-    'postprocessing/EffectComposer', 'postprocessing/ShaderPass', 'postprocessing/UnrealBloomPass'])
+    'loaders/GLTFLoader', 'utils/SkeletonUtils', 'postprocessing/EffectComposer', 'postprocessing/ShaderPass', 'postprocessing/UnrealBloomPass'])
     await load('examples/js/' + p + '.js');
-  start();
+  await load('city-models.js', true);
+  const loader = new THREE.GLTFLoader(), models = {};
+  await Promise.all(Object.entries(window.CITY_MODELS).map(([name, data]) => new Promise((ok, no) =>
+    loader.parse(Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer, '', g => { models[name] = g; ok(); }, no))));
+  start(models);
 })().catch(failed);
 
-function start() {
+function start(models) {
 const T = THREE, low = matchMedia('(pointer:coarse)').matches;
 const R = new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 R.setPixelRatio(Math.min(devicePixelRatio, low ? 1 : 1.5));
@@ -337,25 +341,68 @@ const pink = new T.PointLight(0xff3fa8, 1.6, 14, 2); pink.position.set(-4.4, 5.4
 /* ---------- car, lighthouse ---------- */
 const box = (w, h, d, m, x, y, z, p = S) => { const o = new T.Mesh(new T.BoxGeometry(w, h, d), m); o.position.set(x, y, z); p.add(o); return o; };
 const cyl = (a, b, h, m, x, y, z, p = S) => { const o = new T.Mesh(new T.CylinderGeometry(a, b, h, 14), m); o.position.set(x, y, z); p.add(o); return o; };
-const car = new T.Group();
-box(2, .65, 3.8, carPaint, 0, .78, 0, car);
-box(1.75, .75, 1.9, carPaint, 0, 1.45, .4, car);
-box(1.8, .5, 1.6, glass, 0, 1.52, .4, car);
-for (const a of [-1, 1]) {
-  for (const b of [-1.3, 1.3]) cyl(.45, .45, .3, iron, a * 1.02, .45, b, car).rotation.z = Math.PI / 2;
-  box(.34, .18, .08, new T.MeshBasicMaterial({ color: hdr(0xfff0cc, 4) }), a * .65, .9, -1.92, car);
-  box(.34, .14, .08, new T.MeshBasicMaterial({ color: hdr(0xff2015, 3) }), a * .65, .9, 1.92, car);
+/* true bounds: rigged meshes must be measured after the skeleton has posed them */
+function bounds(obj) {
+  const b = new T.Box3(), v = new T.Vector3();
+  obj.updateMatrixWorld(true);
+  obj.traverse(n => {
+    if (!n.isMesh) return;
+    if (n.isSkinnedMesh) n.skeleton.update();
+    const p = n.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i);
+      if (n.isSkinnedMesh) n.boneTransform(i, v);
+      b.expandByPoint(v.applyMatrix4(n.matrixWorld));
+    }
+  });
+  return b;
 }
-car.position.set(3.5, -.1, -23); car.rotation.set(0, .35, .05); S.add(car);
+/* scale a loaded model to a real size, centre it and stand it on the ground */
+function fit(name, size, axis, object) {
+  const model = object || models[name].scene, holder = new T.Group();
+  holder.add(model);
+  const b = bounds(holder), dim = b.getSize(new T.Vector3()), mid = b.getCenter(new T.Vector3());
+  const k = size / (axis === 'long' ? Math.max(dim.x, dim.z) : dim[axis]);
+  model.scale.multiplyScalar(k);
+  model.position.multiplyScalar(k).sub(new T.Vector3(mid.x * k, b.min.y * k, mid.z * k));
+  return holder;
+}
+function car(name, x, z, turn) {
+  const o = fit(name, 4.1, 'long'), dim = new T.Box3().setFromObject(o).getSize(new T.Vector3());
+  o.rotation.y = turn + (dim.x > dim.z ? Math.PI / 2 : 0);
+  o.position.set(x, 0, z);
+  S.add(o);
+  return o;
+}
+car('muscle', 3.5, -23, .3);
+car('police', -3.5, -56, Math.PI - .2);
 
 const towerMat = pbr(concrete, 0x9fb0b4, 1, 0, { fog: false }), capMat = pbr(metal, 0x4a555a, .8, .7, { fog: false });
-cyl(2, 3.4, 22, towerMat, 0, 11, -96);
+/* the tower starts above an open ground floor, so there is a real room to walk into */
+cyl(2, 3.15, 17.8, towerMat, 0, 13.1, -96);
+for (const a of [-1, 1]) {
+  box(1.9, 4.2, .5, towerMat, a * 2.15, 2.1, -92);          /* front wall beside the doorway */
+  box(.5, 4.2, 6.5, towerMat, a * 3.1, 2.1, -95);           /* side walls */
+  box(.14, 3.2, .1, new T.MeshBasicMaterial({ color: hdr(0x45e0ff, 1.5) }), a * 1.3, 1.6, -91.7);
+}
+box(2.4, 1, .5, towerMat, 0, 3.7, -92);                     /* above the door */
+box(6.7, 4.2, .5, towerMat, 0, 2.1, -98.2);                 /* back wall */
+box(6.7, .4, 6.9, capMat, 0, 4.35, -95);                    /* ceiling */
+box(5.7, .06, 6.2, capMat, 0, .03, -95.1);                  /* dry floor */
+box(2.6, .12, .1, new T.MeshBasicMaterial({ color: hdr(0x45e0ff, 1.5) }), 0, 3.3, -91.7);
+const doors = [-1, 1].map(a => box(1.2, 3.2, .18, capMat, a * .6, 1.6, -92));
+const liftGlow = new T.MeshBasicMaterial({ color: hdr(0xffc27a, 1.4) });
+box(1.8, .04, .12, liftGlow, 0, .08, -94.6); box(1.8, .04, .12, liftGlow, 0, .08, -96.4);
+box(.12, .04, 1.8, liftGlow, -.9, .08, -95.5); box(.12, .04, 1.8, liftGlow, .9, .08, -95.5);
+box(1.4, 2.6, .08, liftGlow, 0, 1.6, -97.9);
+const liftLight = new T.PointLight(0xffc27a, 1.8, 9, 2); liftLight.position.set(0, 3.4, -95.5); S.add(liftLight);
+const fade = document.createElement('div');
+fade.style.cssText = 'position:absolute;inset:0;background:#fff3dc;opacity:0;pointer-events:none;z-index:2';
+root.append(fade);
+let doorOpen = 0, ride = 0;
 cyl(2.6, 2.6, .5, capMat, 0, 22, -96);
 cyl(1.3, 1.3, 2, new T.MeshBasicMaterial({ color: hdr(0xdff6ff, 3), fog: false }), 0, 23.3, -96);
 cyl(0, 1.8, 1.6, capMat, 0, 25.1, -96);
-box(12, 6, 6, towerMat, 0, 3, -97);
-box(2.2, 3.4, .3, capMat, 0, 1.7, -93.9);
-box(2.6, .12, .1, new T.MeshBasicMaterial({ color: hdr(0x45e0ff, 4) }), 0, 3.55, -93.8);
 
 S.add(new T.HemisphereLight(0x6f93b0, 0x120d0b, .2));
 const moon = new T.DirectionalLight(0x7fa8d0, .35); moon.position.set(-4, 14, 8); S.add(moon);
@@ -408,29 +455,56 @@ const notes = [[-3, -18, '“Adrian, don’t look at the clocks.”'], [3, -40, 
   const m = box(.4, .55, .04, new T.MeshStandardMaterial({ color: 0xfff0c0, emissive: 0xffc040, emissiveIntensity: 1.8 }), x, 1.1, z);
   return { m, s };
 });
-function rim(m) {
+/* three detailed zombies: PBR maps kept, plus coloured rim light, hit flash and burn-away death */
+const hidden = new T.MeshBasicMaterial({ visible: false });
+function zombieMaterial(base, tint, rimColor) {
+  const m = base.clone();
+  m.color.multiply(new T.Color(tint));
+  m.envMapIntensity = .9;
+  const u = { rimColor: { value: new T.Color(rimColor) }, flash: { value: 0 }, dissolve: { value: 0 } };
   m.onBeforeCompile = sh => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>',
-      '#include <dithering_fragment>\ngl_FragColor.rgb += vec3(.25,.75,.95)*pow(1.-abs(dot(normal,normalize(vViewPosition))),3.)*1.3;');
+    Object.assign(sh.uniforms, u);
+    sh.fragmentShader = 'uniform vec3 rimColor; uniform float flash, dissolve;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
+      float fres = pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 4.);
+      gl_FragColor.rgb += rimColor * fres * .9 + vec3(1.6, 2.2, 1.2) * flash;
+      if (dissolve > 0.) {
+        float grain = fract(sin(dot(floor(vUv * 150.), vec2(12.9898, 78.233))) * 43758.5453);
+        if (grain < dissolve) discard;
+        if (grain < dissolve + .12) gl_FragColor.rgb = rimColor * 6.;
+      }`);
   };
-  return m;
+  return { m, u };
 }
-const ghosts = [[1, -30], [-2, -48], [2, -70]].map(([x, z]) => {
-  const o = new T.Group(), m = rim(new T.MeshStandardMaterial({ color: 0x0d1315, roughness: .5, metalness: .2 }));
-  cyl(.2, .36, 1.3, m, 0, 1.25, 0, o);
-  const head = new T.Mesh(new T.SphereGeometry(.23, 20, 14), m); head.position.y = 2.12; o.add(head);
-  for (const a of [-1, 1]) {
-    cyl(.06, .05, 1.2, m, a * .37, 1.2, 0, o).rotation.z = a * .13;
-    cyl(.09, .06, .75, m, a * .14, .36, 0, o);
-  }
-  o.position.set(x, 0, z); S.add(o);
-  return { o, hp: 2 };
+const ghosts = [
+  { x: 1, z: -30, height: 1.9, tint: 0xffffff, rimColor: 0x55ff99, speed: 1.1 },
+  { x: -2, z: -48, height: 2.1, tint: 0xc9d8b8, rimColor: 0x45d8ff, speed: .9 },
+  { x: 2, z: -70, height: 1.8, tint: 0xe0c4c4, rimColor: 0xff5560, speed: 1.45 }
+].map((z, index) => {
+  const o = fit('zombie', z.height, 'y', T.SkeletonUtils.clone(models.zombie.scene)), model = o.children[0], skins = [];
+  model.traverse(n => {
+    if (!n.isMesh) return;
+    n.frustumCulled = false;
+    n.raycast = () => {};                       /* shots test the simple hit box instead */
+    const skin = zombieMaterial(n.material, z.tint, z.rimColor);
+    n.material = skin.m; skins.push(skin.u);
+  });
+  const hitbox = new T.Mesh(new T.CylinderGeometry(.45, .45, z.height, 10), hidden);
+  hitbox.position.y = z.height / 2;
+  o.add(hitbox);
+  o.position.set(z.x, 0, z.z); S.add(o);
+  const mixer = new T.AnimationMixer(model), clip = n => models.zombie.animations.find(a => a.name === n);
+  const walk = mixer.clipAction(clip('walk')), run = mixer.clipAction(clip('run'));
+  walk.play(); run.play(); run.setEffectiveWeight(0);
+  mixer.update(index * .37);                    /* out of step with each other */
+  return { o, hitbox, mixer, walk, run, skins, speed: z.speed, rimColor: z.rimColor, hp: 2, flash: 0, stagger: 0, dying: 0 };
 });
-const gun = new T.Group();
-box(.09, .11, .45, iron, 0, 0, 0, gun);
-box(.08, .2, .1, rust, 0, -.13, .14, gun);
-cyl(.03, .03, .2, iron, 0, .01, -.3, gun).rotation.x = Math.PI / 2;
-gun.scale.setScalar(.32); gun.position.set(.19, -.17, -.55); C.add(gun);
+const gun = fit('shotgun', .52, 'long'), gunModel = gun.children[0];
+{
+  const dim = new T.Box3().setFromObject(gunModel).getSize(new T.Vector3());
+  gunModel.position.y -= dim.y / 2;
+  gun.rotation.y = dim.x > dim.z ? Math.PI / 2 : 0;
+}
+gun.position.set(.24, -.21, -.62); C.add(gun);
 const muzzle = new T.PointLight(0xffc070, 0, 9); muzzle.position.set(.28, -.2, -1.1); C.add(muzzle);
 
 const drops = low ? 1200 : 2600, rp = new Float32Array(drops * 6);
@@ -454,12 +528,13 @@ const fsVert = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectio
 const vol = new T.ShaderPass(new T.ShaderMaterial({
   defines: { STEPS: low ? 20 : 40, LAMPS: lampPos.length },
   uniforms: {
+    shaft: { value: [0, 1, 2].map(() => new T.Vector4()) }, shaftColor: { value: ghosts.map(q => new T.Color(q.rimColor)) },
     tScene: { value: null }, tDepth: { value: null }, lamp: { value: lampPos }, time: { value: 0 },
     invProj: { value: new T.Matrix4() }, camWorld: { value: new T.Matrix4() }, beam: { value: new T.Vector3(1, 0, 0) }
   },
   vertexShader: fsVert,
   fragmentShader: `
-    uniform sampler2D tScene, tDepth; uniform mat4 invProj, camWorld; uniform vec3 lamp[LAMPS], beam; uniform float time; varying vec2 vUv;
+    uniform sampler2D tScene, tDepth; uniform mat4 invProj, camWorld; uniform vec3 lamp[LAMPS], beam, shaftColor[3]; uniform vec4 shaft[3]; uniform float time; varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
       vec4 v = invProj * vec4(vUv*2.-1., texture2D(tDepth, vUv).x*2.-1., 1.);
@@ -486,6 +561,16 @@ const vol = new T.ShaderPass(new T.ShaderMaterial({
       float tr = clamp(dot(o + beam*s - eye, dir), 0., dist);
       float gap = length(eye + dir*tr - (o + beam*s)), width = .35 + s*.07;
       light += vec3(.55,.82,1.) * exp(-gap*gap/(width*width)) * smoothstep(70., 0., s) * smoothstep(0., 3., s) * .45;
+      /* a shaft of light that follows each zombie, hidden by anything in front of it */
+      for(int j=0;j<3;j++){
+        vec3 base = shaft[j].xyz, rel = eye - base;
+        float along = dir.y, a0 = dot(dir,rel);
+        float h = clamp((rel.y - along*a0) / max(1.-along*along, .001), 0., 4.5);
+        float near = clamp(dot(base + vec3(0.,h,0.) - eye, dir), 0., dist + .5);
+        float off = length(eye + dir*near - (base + vec3(0.,h,0.))), wide = .25 + (4.5-h)*.13;
+        float haze = .8 + .2*sin(h*5. - time*2. + off*9.);
+        light += shaftColor[j] * exp(-off*off/(wide*wide)) * smoothstep(4.5, 2., h) * haze * shaft[j].w * .06;
+      }
       gl_FragColor = vec4(texture2D(tScene, vUv).rgb + light, 1.);
     }`
 }), 'none');
@@ -537,8 +622,36 @@ size();
 addEventListener('resize', size);
 
 /* ---------- game ---------- */
-const bits = [], bit = new T.SphereGeometry(.035, 6, 4);
-const spark = new T.MeshBasicMaterial({ color: hdr(0xffc66a, 4) }), splash = new T.MeshBasicMaterial({ color: 0xbfe6ee });
+/* impact effects: sparks, ichor, splashes, shock rings, a flash light and a hit marker */
+const fx = new T.Group(); S.add(fx);
+const bits = [], rings = [], bit = new T.BoxGeometry(.022, .022, .16);
+const additive = color => new T.MeshBasicMaterial({ color, transparent: true, blending: T.AdditiveBlending, depthWrite: false });
+const spark = additive(hdr(0xffb04a, 5)), splash = additive(hdr(0xbfe6ee, 1.2)), ichor = additive(hdr(0x7dff55, 3.5));
+const ringGeo = new T.RingGeometry(.82, 1, 40);
+const flashLight = new T.PointLight(0xffffff, 0, 9, 2); S.add(flashLight);   /* always present: avoids shader rebuilds */
+const marker = document.createElement('div');
+marker.style.cssText = 'position:absolute;left:50%;top:50%;margin:-18px;width:36px;height:36px;font:36px/36px monospace;text-align:center;color:#fff;opacity:0;pointer-events:none;z-index:1';
+marker.textContent = '✕';
+root.append(marker);
+function burst(point, mat, count, power) {
+  for (let i = 0; i < count; i++) {
+    const m = new T.Mesh(bit, mat);
+    m.position.copy(point); fx.add(m);
+    bits.push({ m, l: .35 + Math.random() * .5,
+      v: new T.Vector3(Math.random() - .5, Math.random() * .8, Math.random() - .5).multiplyScalar(power) });
+  }
+}
+function ring(point, color, size, flat = true) {
+  const m = new T.Mesh(ringGeo, additive(hdr(color, 3)));
+  m.material.side = T.DoubleSide;
+  m.position.copy(point);
+  if (flat) { m.rotation.x = -Math.PI / 2; m.position.y = .04; } else m.lookAt(C.position);
+  m.scale.setScalar(.05); fx.add(m);
+  rings.push({ m, t: 0, size });
+}
+function flashAt(point, color, power) {
+  flashLight.position.copy(point); flashLight.color.set(color); flashLight.intensity = power;
+}
 let shake = 0, msg = 'The city was erased. Find three notes and reach the lighthouse. Space fires.',
   until = 9, got = 0, t = 0, cool = 0, hp = 100, yaw = 0;
 const ray = new T.Raycaster();
@@ -549,17 +662,23 @@ shoot = () => {
   cool = .4; shake = .12; muzzle.intensity = 5;
   S.updateMatrixWorld();
   ray.setFromCamera({ x: 0, y: 0 }, C);
-  const hit = ray.intersectObjects(S.children.filter(o => o !== C && o !== rain && o !== mirror), true)[0];
+  const hit = ray.intersectObjects(S.children.filter(o => o !== C && o !== rain && o !== mirror && o !== fx), true)[0];
   if (!hit) return;
-  const gh = ghosts.find(q => q.o === hit.object.parent && q.hp > 0), wet = hit.object === road;
-  for (let i = 0; i < 24; i++) {
-    const m = new T.Mesh(bit, wet ? splash : spark);
-    m.position.copy(hit.point); S.add(m);
-    bits.push({ m, l: .7, v: new T.Vector3((Math.random() - .5) * 4, Math.random() * 4, (Math.random() - .5) * 4) });
-  }
+  const gh = ghosts.find(q => q.hitbox === hit.object && q.hp > 0);
   if (gh) {
-    gh.o.position.z -= 1.2;
-    if (!--gh.hp) { S.remove(gh.o); msg = 'The Absent forgets itself.'; until = t + 4; }
+    const last_ = !--gh.hp;
+    gh.flash = 1; gh.stagger = .35;
+    gh.o.position.addScaledVector(ray.ray.direction.clone().setY(0).normalize(), .8);
+    burst(hit.point, ichor, last_ ? 70 : 34, last_ ? 7 : 4.5);
+    ring(hit.point, gh.rimColor, .7, false);
+    ring(gh.o.position, gh.rimColor, last_ ? 3.2 : 1.6);
+    flashAt(hit.point, gh.rimColor, 5);
+    shake = last_ ? .3 : .2; marker.style.opacity = 1; marker.style.color = last_ ? '#ff6a5a' : '#fff';
+    if (last_) { gh.dying = .001; gh.o.remove(gh.hitbox); msg = 'The Absent forgets itself.'; until = t + 4; }
+  } else if (hit.object === road) {
+    burst(hit.point, splash, 22, 3.5); ring(hit.point, 0x6fb8cc, .6);
+  } else {
+    burst(hit.point, spark, 26, 5); flashAt(hit.point, 0xffa040, 3);
   }
 };
 
@@ -579,19 +698,44 @@ function frame(now) {
   last = now; t += dt; cool -= dt;
   yaw += ((keys.a || keys.arrowleft ? 1 : 0) - (keys.d || keys.arrowright ? 1 : 0)) * 1.7 * dt;
   const v = ((keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0)) * (keys.shift ? 7 : 4) * dt, p = C.position;
-  p.x = Math.max(-4, Math.min(4, p.x - Math.sin(yaw) * v));
-  p.z = Math.max(-90, Math.min(2, p.z - Math.cos(yaw) * v));
+  /* walls: street, then a 2.4 m doorway, then the lift room */
+  let nx = p.x - Math.sin(yaw) * v, nz = Math.min(2, p.z - Math.cos(yaw) * v);
+  if (got === 3 && p.z < -86) doorOpen = Math.min(1, doorOpen + dt * 1.2);
+  doors.forEach((d, i) => d.position.x = (i ? 1 : -1) * (.6 + doorOpen * 1.15));
+  const lined = Math.abs(nx) < 1.05, open = doorOpen > .7;
+  if (nz < -91.3 && p.z >= -91.3 && !(open && lined)) nz = -91.3;
+  if (nz < -92.7) nx = Math.max(-2.5, Math.min(2.5, nx));
+  else if (nz < -91.3) nx = Math.max(-.85, Math.min(.85, nx));
+  else nx = Math.max(-4, Math.min(4, nx));
+  p.x = nx;
+  p.z = Math.max(-96.5, nz);
+  rain.visible = p.z > -91.7;
   shake *= .86; muzzle.intensity *= .7;
   C.rotation.set((Math.random() - .5) * shake * .2, yaw, 0);
   p.y = 1.7 + (v ? Math.sin(t * 9) * .04 : 0);
-  gun.position.z = -.55 + shake * .5;
+  gun.position.z = -.62 + shake * .5;
 
-  for (const q of ghosts) if (q.hp > 0) {
+  ghosts.forEach((q, i) => {
+    const shaft = vol.material.uniforms.shaft.value[i], alive = q.hp > 0;
+    shaft.set(q.o.position.x, 0, q.o.position.z, alive ? 1 : Math.max(0, 1 - q.dying));
+    q.flash = Math.max(0, q.flash - dt * 6); q.stagger -= dt;
+    if (!alive && q.dying < 1.2) {
+      q.dying += dt * .8;
+      q.o.position.y -= dt * .35;
+      if (Math.random() < .6) burst(q.o.position.clone().setY(Math.random() * 1.6), ichor, 1, 1.5);
+      if (q.dying >= 1.2) S.remove(q.o);
+    }
+    for (const u of q.skins) { u.flash.value = q.flash; u.dissolve.value = Math.min(1, q.dying); }
+    if (!alive) return;
     const dx = p.x - q.o.position.x, dz = p.z - q.o.position.z, d = Math.hypot(dx, dz);
     q.o.rotation.y = Math.atan2(dx, dz);
-    if (d < 14 && d > 1) { q.o.position.x += dx / d * 1.1 * dt; q.o.position.z += dz / d * 1.1 * dt; }
+    const chasing = d < 14 && d > 1 && q.stagger <= 0;
+    if (chasing) { q.o.position.x += dx / d * q.speed * dt; q.o.position.z = Math.max(-90, q.o.position.z + dz / d * q.speed * dt); }
     if (d < 1.3) hp -= 18 * dt;
-  }
+    const running = d < 6 ? 1 : 0;
+    q.walk.setEffectiveWeight(1 - running); q.run.setEffectiveWeight(running);
+    q.mixer.update(q.stagger > 0 ? 0 : chasing ? dt : dt * .25);
+  });
   if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
   for (const q of notes) if (q.m.visible) {
     q.m.rotation.y = t;
@@ -600,8 +744,19 @@ function frame(now) {
   for (let i = bits.length; i--;) {
     const b = bits[i];
     b.v.y -= 9 * dt; b.m.position.addScaledVector(b.v, dt);
-    if ((b.l -= dt) < 0) { S.remove(b.m); bits.splice(i, 1); }
+    b.m.lookAt(b.m.position.x + b.v.x, b.m.position.y + b.v.y, b.m.position.z + b.v.z);
+    b.m.scale.setScalar(Math.min(1, b.l * 3));
+    if ((b.l -= dt) < 0) { fx.remove(b.m); bits.splice(i, 1); }
   }
+  for (let i = rings.length; i--;) {
+    const g = rings[i];
+    g.t += dt * 2.8;
+    g.m.scale.setScalar(.05 + g.size * Math.sqrt(g.t));
+    g.m.material.opacity = Math.max(0, 1 - g.t);
+    if (g.t >= 1) { fx.remove(g.m); g.m.material.dispose(); rings.splice(i, 1); }
+  }
+  flashLight.intensity *= Math.pow(.002, dt);
+  marker.style.opacity = Math.max(0, marker.style.opacity - dt * 3);
   for (let i = 1; i < rp.length; i += 6) {
     let y = rp[i] - 14 * dt;
     if (y < 0) y += 14;
@@ -610,9 +765,12 @@ function frame(now) {
   rainGeo.attributes.position.needsUpdate = true;
   rain.position.z = p.z;
 
-  if (p.z < -88) {
-    if (got < 3) { msg = 'The lift needs all three notes.'; until = t + 3; }
-    else return close();
+  if (p.z < -89 && got < 3) { msg = `The door is sealed. Find all three notes: ${3 - got} still behind you.`; until = t + 3; }
+  if (p.z < -92.8 && got === 3) {                 /* inside: the lift takes you down */
+    ride += dt;
+    msg = 'The lift takes you down.'; until = t + 2;
+    fade.style.opacity = Math.min(1, ride / 1.5);
+    if (ride > 1.6) return close();
   }
   hud.textContent = `The Upper City · Notes ${got}/3 · Identity ${hp | 0}%${t < until ? ' — ' + msg : ''}`;
 
