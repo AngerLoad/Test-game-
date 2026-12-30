@@ -1,9 +1,190 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>The Last Frequency</title>
-<link rel="stylesheet" href="style.css"></head><body>
-<canvas id="c"></canvas><div id="hud"></div><div id="msg"></div>
-<div id="pad"><button data-k="a">Turn ◀</button><button data-k="w">Walk</button><button data-k="s">Back</button><button data-k="d">Turn ▶</button><button data-k=" ">Fire</button><button data-k="e">Use</button><button data-k="r">Radio</button></div>
-<div id="panel"></div>
-<script src="game.js"></script></body></html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>THE LAST FREQUENCY — THE FORGOTTEN CITY</title>
+<link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+<div id="game">
+<canvas id="view"></canvas>
+<div id="vignette"></div>
+<div id="scanlines"></div>
+<div id="damage"></div>
+<div id="flash"></div>
+
+<div id="hud">
+ <div id="top">
+  <div>
+   <div class="brand">THE LAST FREQUENCY</div>
+   <div id="area">UNDERCITY // DOCKING BAY</div>
+  </div>
+  <div class="small" id="clock">00:00 // 3000 M</div>
+ </div>
+
+ <div id="objective">
+  <b>MISSION OBJECTIVE</b>
+  <div id="task"></div>
+  <div id="inventory"></div>
+ </div>
+
+ <div id="cross"></div>
+ <div id="prompt"></div>
+ <div id="danger">⚠ THE LISTENER IS NEAR</div>
+ <div id="message">
+  <span id="speaker"></span>
+  <span id="line"></span>
+ </div>
+
+ <div id="bottom">
+  <div id="status"></div>
+  <div id="controls">
+   WASD MOVE · MOUSE / ARROWS LOOK<br>
+   SPACE SONAR · E INTERACT · F TORCH<br>
+   SHIFT RUN · C CROUCH · Q DECOY<br>
+   TAB MAP · ESC PAUSE · M MUTE
+  </div>
+ </div>
+
+ <div id="debug"></div>
+</div>
+
+<canvas id="map" width="580" height="480"></canvas>
+
+<div id="touch">
+ <div id="joystick"><div id="knob"></div></div>
+ <button id="touchPause">Ⅱ</button>
+ <div class="touchButtons">
+  <button data-action="scan">SONAR</button>
+  <button data-action="use">USE</button>
+  <button data-action="torch">LIGHT</button>
+  <button data-action="decoy">DECOY</button>
+  <button data-action="crouch">CROUCH</button>
+  <button data-action="map">MAP</button>
+ </div>
+</div>
+
+<div id="menu" class="screen">
+ <div class="menuContent">
+  <div class="small">THE FORGOTTEN CITY // 3000 M</div>
+  <h1>DEAD<br><span>SIGNAL</span></h1>
+  <div class="subtitle">THE FORGOTTEN CITY</div>
+  <div class="description">
+   2047. A city was erased from every map.<br>
+   40,000 people down here are still transmitting.
+   <br><br>
+   Use sonar to navigate the darkness, recover three
+   power cells and escape. Every pulse reveals your
+   location to the creature.
+  </div>
+  <div class="menuButtons">
+   <button class="primary" id="start">BEGIN DESCENT</button>
+   <button id="how">HOW TO PLAY</button>
+   <button id="settings">SETTINGS</button>
+  </div>
+  <div id="endingCount" class="small"></div>
+  <p class="warn">
+   HEADPHONES RECOMMENDED · DARK ENVIRONMENTS<br>
+   SUDDEN SOUNDS · CHANGING LIGHTS · M TO MUTE
+  </p>
+  <div class="small">THE FORGOTTEN CITY // COMPETITION PROTOTYPE · LISTENER BUILD</div>
+ </div>
+</div>
+
+<div id="helpScreen" class="screen hidden">
+ <div class="card">
+  <div class="small">UNDERCITY // SURVIVAL MANUAL</div>
+  <h2>HOW TO SURVIVE</h2>
+  <p>Find three yellow power cells. Take them to the reactor in the east. Restore power, then return to the escape pod in the west.
+
+Blue recordings reveal the truth. Find all three to unlock a secret escape route.</p>
+  <div class="row"><span>WASD</span><span>Move</span></div>
+  <div class="row"><span>Mouse / Arrows</span><span>Look around</span></div>
+  <div class="row"><span>SPACE</span><span>Sonar pulse</span></div>
+  <div class="row"><span>E</span><span>Interact / Hide / Exit</span></div>
+  <div class="row"><span>F</span><span>Flashlight</span></div>
+  <div class="row"><span>SHIFT</span><span>Run — loud</span></div>
+  <div class="row"><span>C / CTRL</span><span>Crouch — quiet</span></div>
+  <div class="row"><span>Q</span><span>Throw echo decoy</span></div>
+  <div class="row"><span>TAB</span><span>Station map</span></div>
+  <div class="row"><span>M / ESC</span><span>Mute / Pause</span></div>
+  <p>The Listener hunts by sound. Hide in tall steel lockers when you hear clicking. A sonar pulse reveals the monster, but it also hears you.
+
+On touchscreen, drag the right side to look around.</p>
+  <button class="primary" id="helpBack">BACK</button>
+ </div>
+</div>
+
+<div id="settingsScreen" class="screen hidden">
+ <div class="card">
+  <div class="small">CITY SIGNAL // CONFIGURATION</div>
+  <h2>SETTINGS</h2>
+  <label>Master volume
+   <input type="range" id="volume" min="0" max="100" value="45">
+  </label>
+  <label>Mouse sensitivity
+   <input type="range" id="sensitivity" min="1" max="10" value="5">
+  </label>
+  <label>Reduced motion
+   <input type="checkbox" id="reduced">
+  </label>
+  <label>Reduce flashing lights
+   <input type="checkbox" id="noflash">
+  </label>
+  <label>Radio voice synthesis
+   <input type="checkbox" id="voice">
+  </label>
+  <label>Difficulty — next round
+   <select id="difficulty">
+    <option value="easy">STORY</option>
+    <option value="normal" selected>NORMAL</option>
+    <option value="hard">NIGHTMARE</option>
+   </select>
+  </label>
+  <p>Audio is generated in your browser. Voice availability depends on your device.</p>
+  <button class="primary" id="settingsBack">APPLY & BACK</button>
+ </div>
+</div>
+
+<div id="pauseScreen" class="screen hidden">
+ <div class="card">
+  <div class="small">CONNECTION SUSPENDED</div>
+  <h2>PAUSED</h2>
+  <p>The station is waiting.</p>
+  <button class="primary" id="resume">RESUME</button>
+  <button id="pauseSettings">SETTINGS</button>
+  <button id="restart">RESTART</button>
+  <button id="quit">MAIN MENU</button>
+ </div>
+</div>
+
+<div id="recordScreen" class="screen hidden">
+ <div class="card">
+  <div class="small">UNDERCITY // RECOVERED TRANSMISSION</div>
+  <h2 id="recordTitle"></h2>
+  <p id="recordText"></p>
+  <button class="primary" id="closeRecord">CONTINUE [E]</button>
+ </div>
+</div>
+
+<div id="endScreen" class="screen hidden">
+ <div class="card">
+  <div class="small" id="endTag"></div>
+  <h2 id="endTitle"></h2>
+  <p id="endText"></p>
+  <div id="results"></div>
+  <button class="primary" id="again">PLAY AGAIN</button>
+  <button id="endMenu">MAIN MENU</button>
+ </div>
+</div>
+
+</div>
+
+<script src="models.js"></script>
+<script src="game.js"></script>
+<div id="prologue"><div><h2 id="pt">The listening station</h2><p id="pp">A rainy night in 2047. The radio repeats one sentence: “Please stop remembering us.” Then you hear your missing wife. “Adrian, don’t look at the clocks.”</p><button id="pb">Follow the signal</button></div></div>
+<script>(()=>{const p=[["The coast","The coordinates lead to a pumping station by the sea. No two clocks agree. Behind a locked gate waits a lift that is on no plan.","Take the lift"],["The descent","The floors count backwards in years: 2031, 1998, 1974. Halfway down, you hear your own voice. You do not answer.","Open the doors"]];let i=0;pb.onclick=()=>{const n=p[i++];if(!n){prologue.remove();return}pt.textContent=n[0];pp.textContent=n[1];pb.textContent=n[2]}})()</script>
+</body>
+</html>
