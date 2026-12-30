@@ -1291,7 +1291,7 @@ function ring(point, color, size, flat = true) {
 function flashAt(point, color, power) {
   flashLight.position.copy(point); flashLight.color.set(color); flashLight.intensity = power;
 }
-let shake = 0, msg = 'Nobody has walked here in years. Four ways lead into the lighthouse: three notes, a brass key, the generator, or your gun. Space fires, F torch.',
+let shake = 0, msg = 'Nobody has walked here in years. Four ways lead into the lighthouse: three notes, a brass key, the generator, or your gun. Click to look around with the mouse, left click fires, hold right click to walk. F torch.',
   until = 12, got = 0, t = 0, cool = 0, hp = 100, yaw = 0;
 const ray = new T.Raycaster();
 C.position.set(0, 1.7, 0);
@@ -1330,6 +1330,8 @@ shoot = () => {
 
 function close() {
   done = true;
+  document.removeEventListener('mousemove', look);
+  if (document.pointerLockElement) document.exitPointerLock();
   if (audio) audio.ctx.close();
   R.setAnimationLoop(null);
   removeEventListener('resize', size);
@@ -1405,21 +1407,44 @@ function burn(dt) {
     }
   }
 }
+/* ---------- mouse: look any direction, left fires, hold right to walk ---------- */
+let pitch = 0;
+const locked = () => document.pointerLockElement === root;
+C.rotation.order = 'YXZ';
+function look(e) {
+  if (done || !(locked() || (e.buttons & 1 && root.contains(e.target)))) return;   /* drag works if locking is refused */
+  yaw -= e.movementX * .0022;
+  pitch = Math.max(-1.5, Math.min(1.5, pitch - e.movementY * .0022));
+}
+document.addEventListener('mousemove', look);
+root.addEventListener('mousedown', e => {
+  if (e.target.closest('button') || e.target === hud) return;
+  e.preventDefault();
+  if (!locked()) {
+    if (root.requestPointerLock) { const r = root.requestPointerLock(); if (r && r.catch) r.catch(() => {}); }
+  } else if (e.button === 0) shoot();
+  else if (e.button === 2) keys.mouse = true;
+});
+addEventListener('mouseup', e => { if (e.button === 2) keys.mouse = false; });
+root.addEventListener('contextmenu', e => e.preventDefault());
+
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(.05, Math.max(0, (now - last) / 1000));
   last = now; t += dt; cool -= dt;
-  yaw += ((keys.a || keys.arrowleft ? 1 : 0) - (keys.d || keys.arrowright ? 1 : 0)) * 1.7 * dt;
-  const v = ((keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0)) * (keys.shift ? 7 : 4) * dt, p = C.position;
+  const strafing = locked();                       /* mouse turns, so A and D step sideways */
+  yaw += ((keys.arrowleft || !strafing && keys.a ? 1 : 0) - (keys.arrowright || !strafing && keys.d ? 1 : 0)) * 1.7 * dt;
+  const v = ((keys.w || keys.arrowup || keys.mouse ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0)) * (keys.shift ? 7 : 4) * dt, p = C.position;
   /* slide along walls: try each axis on its own */
-  const nx = p.x - Math.sin(yaw) * v, nz = p.z - Math.cos(yaw) * v;
+  const side = strafing ? ((keys.d ? 1 : 0) - (keys.a ? 1 : 0)) * (keys.shift ? 7 : 4) * dt : 0;
+  const nx = p.x - Math.sin(yaw) * v + Math.cos(yaw) * side, nz = p.z - Math.cos(yaw) * v - Math.sin(yaw) * side;
   if (free(nx, p.z)) p.x = nx;
   if (free(p.x, nz)) p.z = nz;
   const inside = Math.abs(p.x) < 3 && Math.abs(p.z - LZ) < 3;
   rain.visible = !inside;
   shake *= .86; muzzle.intensity *= .7;
-  C.rotation.set((Math.random() - .5) * shake * .2, yaw, 0);
-  p.y = 1.7 + (v ? Math.sin(t * 9) * .04 : 0);
+  C.rotation.set(pitch + (Math.random() - .5) * shake * .2, yaw, 0);
+  p.y = 1.7 + (v || side ? Math.sin(t * 9) * .04 : 0);
   gun.position.z = -.62 + shake * .5;
 
   ghosts.forEach((q, i) => {
@@ -1480,7 +1505,7 @@ function frame(now) {
     const attack = d < 1.6 ? Math.max(0, Math.sin(t * 5 + i)) : 0;
     pose(q, dt, .1 * q.pace + .35 * attack - .6 * recoil, 0);
   });
-  if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
+  if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = 0; pitch = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
   for (const q of notes) if (q.m.visible) {
     q.m.rotation.y = t;
     if (Math.hypot(q.m.position.x - p.x, q.m.position.z - p.z) < 1.6) { q.m.visible = false; got++; msg = q.s; until = t + 6; }
