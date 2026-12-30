@@ -6,14 +6,41 @@
 
 /* ---------- overlay, input, loading ---------- */
 const root = document.createElement('div');
-root.style.cssText = 'position:fixed;inset:0;z-index:999;background:#0a151a;color:#dceaea;font:16px Georgia,serif;touch-action:none';
+root.style.cssText = 'position:fixed;inset:0;z-index:999;background:#0a151a;color:#dceaea;font:16px Georgia,serif;touch-action:none;cursor:crosshair';
 root.innerHTML = '<div style="position:absolute;top:14px;left:16px;right:16px;text-shadow:0 1px 4px #000;z-index:1">Loading the city…</div>' +
   '<div style="position:absolute;bottom:8px;width:100%;text-align:center;z-index:1"></div>' +
-  '<div style="position:absolute;left:50%;top:50%;margin:-3px;width:6px;height:6px;border-radius:3px;background:#ffd58a;z-index:1"></div>';
+  '<div style="position:absolute;left:50%;top:50%;margin:-3px;width:6px;height:6px;border-radius:3px;background:#ffd58a;pointer-events:none;z-index:1"></div>';
 document.body.append(root);
-const [hud, pad] = root.children, keys = {};
+const [hud, pad, crosshair] = root.children, keys = {};
 let done = false, shoot = () => {}, wake = () => {}, press = () => {};
-root.addEventListener('pointerdown', () => wake());
+let aimX = 0, aimY = 0, aimPxX = innerWidth / 2, aimPxY = innerHeight / 2;
+
+function updateAim(clientX, clientY) {
+  const rect = root.getBoundingClientRect();
+  const w = Math.max(1, rect.width), h = Math.max(1, rect.height);
+  const lx = Math.max(0, Math.min(w, clientX - rect.left));
+  const ly = Math.max(0, Math.min(h, clientY - rect.top));
+  aimPxX = rect.left + lx;
+  aimPxY = rect.top + ly;
+  aimX = (lx / w) * 2 - 1;
+  aimY = -(ly / h) * 2 + 1;
+  crosshair.style.left = lx + 'px';
+  crosshair.style.top = ly + 'px';
+}
+
+root.addEventListener('pointermove', e => {
+  updateAim(e.clientX, e.clientY);
+});
+
+root.addEventListener('pointerdown', e => {
+  wake();
+  if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+    updateAim(e.clientX, e.clientY);
+  }
+  if (e.button === 0 && !pad.contains(e.target)) {
+    shoot();
+  }
+});
 
 function onKey(e) {
   if (done) return;
@@ -30,8 +57,8 @@ addEventListener('keyup', onKey, true);
 for (const [k, label] of [['a', '◀'], ['w', 'Walk'], [' ', 'Fire'], ['s', 'Back'], ['d', '▶']]) {
   const b = document.createElement('button');
   b.textContent = label;
-  b.style.cssText = 'padding:12px 18px;margin:3px;background:#0a1418cc;color:#dceaea;border:1px solid #5d7d84';
-  b.onpointerdown = () => { keys[k] = true; if (k === ' ') shoot(); };
+  b.style.cssText = 'padding:12px 18px;margin:3px;background:#0a1418cc;color:#dceaea;border:1px solid #5d7d84;cursor:pointer';
+  b.onpointerdown = e => { e.stopPropagation(); wake(); keys[k] = true; if (k === ' ') shoot(); };
   b.onpointerup = b.onpointerleave = b.onpointercancel = () => keys[k] = false;
   pad.append(b);
 }
@@ -1291,7 +1318,7 @@ function ring(point, color, size, flat = true) {
 function flashAt(point, color, power) {
   flashLight.position.copy(point); flashLight.color.set(color); flashLight.intensity = power;
 }
-let shake = 0, msg = 'Nobody has walked here in years. Four ways lead into the lighthouse: three notes, a brass key, the generator, or your gun. Click to look around with the mouse, left click fires, hold right click to walk. F torch.',
+let shake = 0, msg = 'Nobody has walked here in years. Four ways lead into the lighthouse: three notes, a brass key, the generator, or your gun. Aim with cursor, left-click or Space fires, F torch.',
   until = 12, got = 0, t = 0, cool = 0, hp = 100, yaw = 0;
 const ray = new T.Raycaster();
 C.position.set(0, 1.7, 0);
@@ -1299,8 +1326,10 @@ C.position.set(0, 1.7, 0);
 shoot = () => {
   if (cool > 0) return;
   cool = .4; shake = .12; muzzle.intensity = 5;
+  marker.style.left = aimPxX + 'px';
+  marker.style.top = aimPxY + 'px';
   S.updateMatrixWorld();
-  ray.setFromCamera({ x: 0, y: 0 }, C);
+  ray.setFromCamera({ x: aimX, y: aimY }, C);
   const hit = ray.intersectObjects(S.children.filter(o => o !== C && o !== rain && o !== mirror && o !== fx), true)[0];
   if (!hit) return;
   const gh = ghosts.find(q => q.hitbox === hit.object && q.hp > 0);
@@ -1330,8 +1359,6 @@ shoot = () => {
 
 function close() {
   done = true;
-  document.removeEventListener('mousemove', look);
-  if (document.pointerLockElement) document.exitPointerLock();
   if (audio) audio.ctx.close();
   R.setAnimationLoop(null);
   removeEventListener('resize', size);
@@ -1341,111 +1368,22 @@ function close() {
   skip();
 }
 
-/* ---------- fires: shader flames, rising embers and smoke, flickering light ---------- */
-const flameVert = `varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
-const flameFrag = `uniform float time, seed; varying vec2 v;
-  float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
-  float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
-    return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
-  void main(){
-    vec2 q = vec2(v.x*4. + seed, v.y*3. - time*2.6);
-    float k = n(q)*.65 + n(q*2.3 - vec2(0., time*1.7))*.35;
-    float x = abs(v.x - .5 + (k - .5)*.35*v.y) * 2.;
-    float a = smoothstep(0., .45, (1. - x/(1. - v.y*.8)) * (1. - v.y) + (k - .5)*.9) * smoothstep(0., .08, v.y);
-    vec3 c = mix(vec3(1.,.12,.01), vec3(1.,.75,.2), smoothstep(.35, .95, a*(1. - v.y)));
-    gl_FragColor = vec4(c*1.8, a);
-  }`;
-const flameGeo = new T.PlaneGeometry(1, 1).translate(0, .5, 0);
-const soft = texture(canvas(64, 64, g => {
-  const r = g.createRadialGradient(32, 32, 2, 32, 32, 30);
-  r.addColorStop(0, '#ffffffff'); r.addColorStop(1, '#ffffff00');
-  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
-}));
-const char = new T.MeshStandardMaterial({ color: 0x080605, roughness: 1 });
-const fires = [[-3.6, -16, 1], [3.5, -37, 1.35], [-3.3, -63, .9], [2.8, -90, 1.2], [-4, -118, 1.5]].map(([x, z, size], i) => {
-  const g = new T.Group(); g.position.set(x, 0, z); S.add(g);
-  for (let k = 0; k < 6; k++) {                     /* charred wood under the flames */
-    const log = cyl(.06 * size, .08 * size, .9 * size, char, 0, .1 + (k % 2) * .08, 0, g);
-    log.rotation.set(0, k * 1.1, Math.PI / 2 - .15);
-  }
-  const flames = [[0, 0, 1.1, 1.6], [-.3, .15, .7, 1], [.32, -.12, .75, 1.15]].map(([ox, oz, w, h], k) => {
-    const time = { value: 0 };
-    const m = new T.Mesh(flameGeo, new T.ShaderMaterial({ uniforms: { time, seed: { value: i * 7 + k * 3.1 } },
-      vertexShader: flameVert, fragmentShader: flameFrag, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide }));
-    m.position.set(ox * size, .05, oz * size); m.scale.set(w * size, h * size, 1); m.raycast = () => {};
-    g.add(m);
-    return { m, time };
-  });
-  const puffs = (count, opts) => Array.from({ length: count }, (_, k) => {
-    const p = new T.Sprite(new T.SpriteMaterial({ map: soft, transparent: true, depthWrite: false, ...opts }));
-    p.raycast = () => {}; g.add(p);
-    return { p, age: k / count, drift: Math.random() * 6.3 };
-  });
-  const embers = puffs(low ? 8 : 18, { color: 0xffa030, blending: T.AdditiveBlending });
-  const smoke = puffs(low ? 5 : 10, { color: 0x1a1614 });
-  let light = null;                                 /* fewer real lights on phones */
-  if (!low || i % 2 === 0) { light = new T.PointLight(0xff7a25, 2, 11 * size, 2); light.position.set(0, size, 0); g.add(light); }
-  return { x, z, size, flames, embers, smoke, light };
-});
-function burn(dt) {
-  for (const f of fires) {
-    const face = Math.atan2(C.position.x - f.x, C.position.z - f.z);
-    for (const { m, time } of f.flames) { m.rotation.y = face; time.value = t; }
-    if (f.light) f.light.intensity = f.size * (2 + Math.sin(t * 11 + f.z) * .35 + Math.sin(t * 23 + f.x) * .25);
-    for (const e of f.embers) {
-      e.age = (e.age + dt * .7) % 1;
-      const a = e.age;
-      e.p.position.set(Math.sin(e.drift + a * 7) * .4 * a * f.size, .2 + a * 3 * f.size, Math.cos(e.drift * 2 + a * 5) * .4 * a * f.size);
-      e.p.scale.setScalar(.07 * (1 - a));
-    }
-    for (const e of f.smoke) {
-      e.age = (e.age + dt * .25) % 1;
-      const a = e.age;
-      e.p.position.set(a * a * 1.2 + Math.sin(e.drift + a * 4) * .3, f.size + a * 4, Math.cos(e.drift + a * 3) * .3);
-      e.p.scale.setScalar(f.size * (.5 + a * 1.8));
-      e.p.material.opacity = .5 * Math.sin(a * Math.PI);
-    }
-  }
-}
-/* ---------- mouse: look any direction, left fires, hold right to walk ---------- */
-let pitch = 0;
-const locked = () => document.pointerLockElement === root;
-C.rotation.order = 'YXZ';
-function look(e) {
-  if (done || !(locked() || (e.buttons & 1 && root.contains(e.target)))) return;   /* drag works if locking is refused */
-  yaw -= e.movementX * .0022;
-  pitch = Math.max(-1.5, Math.min(1.5, pitch - e.movementY * .0022));
-}
-document.addEventListener('mousemove', look);
-root.addEventListener('mousedown', e => {
-  if (e.target.closest('button') || e.target === hud) return;
-  e.preventDefault();
-  if (!locked()) {
-    if (root.requestPointerLock) { const r = root.requestPointerLock(); if (r && r.catch) r.catch(() => {}); }
-  } else if (e.button === 0) shoot();
-  else if (e.button === 2) keys.mouse = true;
-});
-addEventListener('mouseup', e => { if (e.button === 2) keys.mouse = false; });
-root.addEventListener('contextmenu', e => e.preventDefault());
-
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(.05, Math.max(0, (now - last) / 1000));
   last = now; t += dt; cool -= dt;
-  const strafing = locked();                       /* mouse turns, so A and D step sideways */
-  yaw += ((keys.arrowleft || !strafing && keys.a ? 1 : 0) - (keys.arrowright || !strafing && keys.d ? 1 : 0)) * 1.7 * dt;
-  const v = ((keys.w || keys.arrowup || keys.mouse ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0)) * (keys.shift ? 7 : 4) * dt, p = C.position;
+  yaw += ((keys.a || keys.arrowleft ? 1 : 0) - (keys.d || keys.arrowright ? 1 : 0)) * 1.7 * dt;
+  const v = ((keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0)) * (keys.shift ? 7 : 4) * dt, p = C.position;
   /* slide along walls: try each axis on its own */
-  const side = strafing ? ((keys.d ? 1 : 0) - (keys.a ? 1 : 0)) * (keys.shift ? 7 : 4) * dt : 0;
-  const nx = p.x - Math.sin(yaw) * v + Math.cos(yaw) * side, nz = p.z - Math.cos(yaw) * v - Math.sin(yaw) * side;
+  const nx = p.x - Math.sin(yaw) * v, nz = p.z - Math.cos(yaw) * v;
   if (free(nx, p.z)) p.x = nx;
   if (free(p.x, nz)) p.z = nz;
   const inside = Math.abs(p.x) < 3 && Math.abs(p.z - LZ) < 3;
   rain.visible = !inside;
   shake *= .86; muzzle.intensity *= .7;
-  C.rotation.set(pitch + (Math.random() - .5) * shake * .2, yaw, 0);
-  p.y = 1.7 + (v || side ? Math.sin(t * 9) * .04 : 0);
-  gun.position.z = -.62 + shake * .5;
+  C.rotation.set((Math.random() - .5) * shake * .2, yaw, 0);
+  p.y = 1.7 + (v ? Math.sin(t * 9) * .04 : 0);
+  gun.position.set(.24 + aimX * .16, -.21 + aimY * .12, -.62 + shake * .5);
 
   ghosts.forEach((q, i) => {
     const shaft = vol.material.uniforms.shaft.value[i], alive = q.hp > 0;
@@ -1505,7 +1443,7 @@ function frame(now) {
     const attack = d < 1.6 ? Math.max(0, Math.sin(t * 5 + i)) : 0;
     pose(q, dt, .1 * q.pace + .35 * attack - .6 * recoil, 0);
   });
-  if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = 0; pitch = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
+  if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
   for (const q of notes) if (q.m.visible) {
     q.m.rotation.y = t;
     if (Math.hypot(q.m.position.x - p.x, q.m.position.z - p.z) < 1.6) { q.m.visible = false; got++; msg = q.s; until = t + 6; }
@@ -1561,7 +1499,6 @@ function frame(now) {
 
   haunt(dt, p);
   drive(dt, p);
-  burn(dt);
   sea.material.uniforms.time.value = t;
   buoyMat.color.set(0xff2a1c).multiplyScalar(t % 2 < .3 ? 6 : .3);
   mirror.material.uniforms.time.value = t;
