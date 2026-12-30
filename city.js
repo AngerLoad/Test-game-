@@ -28,19 +28,39 @@ function updateAim(clientX, clientY) {
   crosshair.style.top = ly + 'px';
 }
 
+/* mouse look: click to capture the mouse, Esc to release; dragging also looks around */
+let lookX = 0, lookY = 0, drag = null, noLock = !root.requestPointerLock;
+const locked = () => document.pointerLockElement === root;
+function centreAim() {
+  const r = root.getBoundingClientRect();
+  updateAim(r.left + r.width / 2, r.top + r.height / 2);
+}
+document.addEventListener('pointerlockchange', () => { if (locked()) centreAim(); });
+document.addEventListener('pointerlockerror', () => { noLock = true; });
+
 root.addEventListener('pointermove', e => {
-  updateAim(e.clientX, e.clientY);
+  if (locked()) { lookX += e.movementX; lookY += e.movementY; return; }
+  if (drag && drag.id === e.pointerId) {
+    lookX += e.clientX - drag.x; lookY += e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+  }
+  if (e.pointerType !== 'touch') updateAim(e.clientX, e.clientY);
 });
 
 root.addEventListener('pointerdown', e => {
   wake();
-  if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
-    updateAim(e.clientX, e.clientY);
+  if (pad.contains(e.target)) return;
+  if (locked()) { if (e.button === 0) shoot(); return; }
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  if (e.pointerType === 'mouse' && !noLock) {
+    const p = root.requestPointerLock();          /* this first click only captures */
+    if (p) p.catch(() => { noLock = true; });
+    return;
   }
-  if (e.button === 0 && !pad.contains(e.target)) {
-    shoot();
-  }
+  if (e.pointerType !== 'touch') updateAim(e.clientX, e.clientY);
+  if (e.button === 0) shoot();
 });
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { drag = null; });
 
 function onKey(e) {
   if (done) return;
@@ -70,7 +90,7 @@ const load = (path, local) => new Promise((ok, fail) => {
   s.onerror = () => fail(new Error('Could not load ' + path));
   document.head.append(s);
 });
-function skip() { done = true; root.remove(); }
+function skip() { done = true; if (locked()) document.exitPointerLock(); root.remove(); }
 function failed(e) {
   console.error(e);
   hud.textContent = 'The 3D city could not load. Tap here to go underground.';
@@ -1318,8 +1338,8 @@ function ring(point, color, size, flat = true) {
 function flashAt(point, color, power) {
   flashLight.position.copy(point); flashLight.color.set(color); flashLight.intensity = power;
 }
-let shake = 0, msg = 'Nobody has walked here in years. Four ways lead into the lighthouse: three notes, a brass key, the generator, or your gun. Aim with cursor, left-click or Space fires, F torch.',
-  until = 12, got = 0, t = 0, cool = 0, hp = 100, yaw = 0;
+let shake = 0, msg = 'Nobody has walked here in years. Four ways lead into the lighthouse: three notes, a brass key, the generator, or your gun. Click to look with the mouse, click again or Space fires, F torch, Esc frees the mouse.',
+  until = 12, got = 0, t = 0, cool = 0, hp = 100, yaw = 0, pitch = 0;
 const ray = new T.Raycaster();
 C.position.set(0, 1.7, 0);
 
@@ -1373,6 +1393,9 @@ function frame(now) {
   const dt = Math.min(.05, Math.max(0, (now - last) / 1000));
   last = now; t += dt; cool -= dt;
   yaw += ((keys.a || keys.arrowleft ? 1 : 0) - (keys.d || keys.arrowright ? 1 : 0)) * 1.7 * dt;
+  yaw -= lookX * .0025;
+  pitch = Math.max(-1.2, Math.min(1.2, pitch - lookY * .0025));
+  lookX = lookY = 0;
   const v = ((keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0)) * (keys.shift ? 7 : 4) * dt, p = C.position;
   /* slide along walls: try each axis on its own */
   const nx = p.x - Math.sin(yaw) * v, nz = p.z - Math.cos(yaw) * v;
@@ -1381,7 +1404,7 @@ function frame(now) {
   const inside = Math.abs(p.x) < 3 && Math.abs(p.z - LZ) < 3;
   rain.visible = !inside;
   shake *= .86; muzzle.intensity *= .7;
-  C.rotation.set((Math.random() - .5) * shake * .2, yaw, 0);
+  C.rotation.set(pitch + (Math.random() - .5) * shake * .2, yaw, 0);
   p.y = 1.7 + (v ? Math.sin(t * 9) * .04 : 0);
   gun.position.set(.24 + aimX * .16, -.21 + aimY * .12, -.62 + shake * .5);
 
@@ -1443,7 +1466,7 @@ function frame(now) {
     const attack = d < 1.6 ? Math.max(0, Math.sin(t * 5 + i)) : 0;
     pose(q, dt, .1 * q.pace + .35 * attack - .6 * recoil, 0);
   });
-  if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
+  if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = pitch = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
   for (const q of notes) if (q.m.visible) {
     q.m.rotation.y = t;
     if (Math.hypot(q.m.position.x - p.x, q.m.position.z - p.z) < 1.6) { q.m.visible = false; got++; msg = q.s; until = t + 6; }
