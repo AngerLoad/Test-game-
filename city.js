@@ -577,7 +577,18 @@ const ghosts = [
   const walk = mixer.clipAction(clip('walk')), run = mixer.clipAction(clip('run'));
   walk.play(); run.play(); run.setEffectiveWeight(0);
   mixer.update(index * .37);                    /* out of step with each other */
-  return { o, hitbox, mixer, walk, run, skins, speed: z.speed, rimColor: z.rimColor, hp: 2, flash: 0, stagger: 0, dying: 0 };
+  return {
+    o, hitbox, mixer, walk, run, skins, speed: z.speed, rimColor: z.rimColor, hp: 2,
+    flash: 0, stagger: 0, dying: 0, runBlend: 0, attackTimer: 0,
+    attackCooldown: .35 + index * .23, hitKick: 0,
+    bones: {
+      spine: model.getObjectByName('Spine02'), midSpine: model.getObjectByName('Spine01'),
+      head: model.getObjectByName('Head'), neck: model.getObjectByName('neck'),
+      leftArm: model.getObjectByName('LeftArm'), rightArm: model.getObjectByName('RightArm'),
+      leftForeArm: model.getObjectByName('LeftForeArm'), rightForeArm: model.getObjectByName('RightForeArm'),
+      leftShoulder: model.getObjectByName('LeftShoulder'), rightShoulder: model.getObjectByName('RightShoulder')
+    }
+  };
 });
 const gun = fit('shotgun', .52, 'long'), gunModel = gun.children[0];
 {
@@ -1201,21 +1212,50 @@ addEventListener('resize', size);
 /* ---------- game ---------- */
 /* impact effects: sparks, ichor, splashes, shock rings, a flash light and a hit marker */
 const fx = new T.Group(); S.add(fx);
-const bits = [], rings = [], bit = new T.BoxGeometry(.022, .022, .16);
+const bits = [], rings = [], stains = [];
+const bit = new T.BoxGeometry(.022, .022, .16);
+const boneBit = new T.BoxGeometry(.014, .016, .095);
+const splatGeo = new T.CircleGeometry(1, 18);
 const additive = color => new T.MeshBasicMaterial({ color, transparent: true, blending: T.AdditiveBlending, depthWrite: false });
-const spark = additive(hdr(0xffb04a, 5)), splash = additive(hdr(0xbfe6ee, 1.2)), ichor = new T.MeshBasicMaterial({ color: 0x5a0503 });
+const spark = additive(hdr(0xffb04a, 5)), splash = additive(hdr(0xbfe6ee, 1.2));
+const ichor = new T.MeshBasicMaterial({ color: 0x5a0503, roughness: .8 });
+const bone = new T.MeshStandardMaterial({ color: 0xd8c9a2, roughness: .9 });
+const poolBase = new T.MeshBasicMaterial({ color: 0x3a0709, transparent: true, opacity: .52, depthWrite: false, side: T.DoubleSide });
 const ringGeo = new T.RingGeometry(.82, 1, 40);
 const flashLight = new T.PointLight(0xffffff, 0, 9, 2); S.add(flashLight);   /* always present: avoids shader rebuilds */
 const marker = document.createElement('div');
 marker.style.cssText = 'position:absolute;left:50%;top:50%;margin:-18px;width:36px;height:36px;font:36px/36px monospace;text-align:center;color:#fff;opacity:0;pointer-events:none;z-index:1';
 marker.textContent = '✕';
 root.append(marker);
-function burst(point, mat, count, power) {
+function burst(point, mat, count, power, geometry = bit) {
   for (let i = 0; i < count; i++) {
-    const m = new T.Mesh(bit, mat);
-    m.position.copy(point); fx.add(m);
-    bits.push({ m, l: .35 + Math.random() * .5,
+    const m = new T.Mesh(geometry, mat);
+    m.position.copy(point);
+    m.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+    fx.add(m);
+    bits.push({ m, l: .35 + Math.random() * .65, spin: (Math.random() - .5) * 9,
       v: new T.Vector3(Math.random() - .5, Math.random() * .8, Math.random() - .5).multiplyScalar(power) });
+  }
+}
+function bloodSplat(point, radius = .22) {
+  while (stains.length > 9) {
+    const old = stains.shift(); fx.remove(old);
+    old.material.dispose();
+  }
+  const m = new T.Mesh(splatGeo, poolBase.clone());
+  m.rotation.x = -Math.PI / 2;
+  m.rotation.z = Math.random() * Math.PI;
+  m.position.set(point.x + (Math.random() - .5) * .16, .018, point.z + (Math.random() - .5) * .16);
+  m.scale.set(radius * (.7 + Math.random() * .8), radius * (.55 + Math.random() * .5), 1);
+  fx.add(m); stains.push(m);
+  for (let i = 0; i < 4; i++) {
+    const d = new T.Mesh(splatGeo, poolBase.clone());
+    d.rotation.x = -Math.PI / 2;
+    d.position.set(m.position.x + (Math.random() - .5) * radius * 2.6, .019,
+      m.position.z + (Math.random() - .5) * radius * 2.6);
+    const r = radius * (.08 + Math.random() * .18);
+    d.scale.set(r, r * (.6 + Math.random() * .5), 1);
+    fx.add(d); stains.push(d);
   }
 }
 function ring(point, color, size, flat = true) {
@@ -1244,9 +1284,15 @@ shoot = () => {
   const gh = ghosts.find(q => q.hitbox === hit.object && q.hp > 0);
   if (gh) {
     const last_ = !--gh.hp;
-    gh.flash = 1; gh.stagger = .35;
+    gh.flash = 1; gh.stagger = .38; gh.hitKick = 1;
     gh.o.position.addScaledVector(ray.ray.direction.clone().setY(0).normalize(), .8);
-    burst(hit.point, ichor, last_ ? 70 : 34, last_ ? 7 : 4.5);
+    burst(hit.point, ichor, last_ ? 78 : 42, last_ ? 7.4 : 4.8);
+    burst(hit.point, bone, last_ ? 16 : 7, last_ ? 5.2 : 3.4, boneBit);
+    if (last_) {
+      const floorHit = hit.point.clone(); floorHit.y = .02;
+      bloodSplat(floorHit, .34);
+      burst(floorHit, ichor, 10, 2.2);
+    }
     ring(hit.point, gh.rimColor, .7, false);
     ring(gh.o.position, gh.rimColor, last_ ? 3.2 : 1.6);
     flashAt(hit.point, gh.rimColor, 5);
@@ -1299,24 +1345,66 @@ function frame(now) {
     q.flash = Math.max(0, q.flash - dt * 6); q.stagger -= dt;
     if (!alive && q.dying < 1.2) {
       q.dying += dt * .8;
-      q.o.position.y -= dt * .35;
+      const fall = Math.min(1, q.dying);
+      q.o.position.y -= dt * (.25 + fall * .22);
+      q.o.rotation.z = (i % 2 ? -1 : 1) * fall * .72;
+      q.o.scale.y = 1 - fall * .2;
       if (Math.random() < .6) burst(q.o.position.clone().setY(Math.random() * 1.6), ichor, 1, 1.5);
       if (q.dying >= 1.2) S.remove(q.o);
     }
     for (const u of q.skins) { u.flash.value = q.flash; u.dissolve.value = Math.min(1, q.dying); }
     if (!alive) return;
+
+    q.stagger = Math.max(0, q.stagger - dt);
+    q.hitKick = Math.max(0, q.hitKick - dt * 3.2);
+    q.attackCooldown = Math.max(0, q.attackCooldown - dt);
+    q.attackTimer = Math.max(0, q.attackTimer - dt);
     const dx = p.x - q.o.position.x, dz = p.z - q.o.position.z, d = Math.hypot(dx, dz);
     q.o.rotation.y = Math.atan2(dx, dz);
-    const chasing = d < 14 && d > 1 && q.stagger <= 0;
+    const chasing = d < 14 && d > 1.12 && q.stagger <= 0;
     if (chasing) {
       const gx = q.o.position.x + dx / d * q.speed * dt, gz = q.o.position.z + dz / d * q.speed * dt;
       if (free(gx, q.o.position.z)) q.o.position.x = gx;
       if (free(q.o.position.x, gz)) q.o.position.z = gz;
     }
     if (d < 1.3) hp -= 18 * dt;
-    const running = d < 6 ? 1 : 0;
-    q.walk.setEffectiveWeight(1 - running); q.run.setEffectiveWeight(running);
-    q.mixer.update(q.stagger > 0 ? 0 : chasing ? dt : dt * .25);
+
+    // Cross-fade the imported clips and let the idle gait settle into a restrained shuffle.
+    const runTarget = chasing ? Math.max(0, Math.min(1, (12.5 - d) / 7.5)) : 0;
+    q.runBlend += (runTarget - q.runBlend) * (1 - Math.exp(-dt * 4.8));
+    q.walk.setEffectiveWeight(1 - q.runBlend);
+    q.run.setEffectiveWeight(q.runBlend);
+    q.walk.setEffectiveTimeScale(chasing ? 1.02 : .16);
+    q.run.setEffectiveTimeScale(1.12);
+    q.mixer.update(dt * (q.stagger > 0 ? .32 : chasing ? 1.08 : .32));
+
+    // A short reach-and-lunge cycle makes close-range damage readable to the player.
+    if (d < 1.72 && q.attackCooldown <= 0 && q.stagger <= 0) {
+      q.attackTimer = .82;
+      q.attackCooldown = 1.65 + Math.random() * .55;
+    }
+    const attackU = q.attackTimer > 0 ? 1 - q.attackTimer / .82 : 0;
+    const attackPose = q.attackTimer > 0 ? Math.sin(Math.max(0, attackU) * Math.PI) : 0;
+    const idleSway = Math.sin(t * 1.55 + i * 1.9);
+    const stride = Math.sin(t * (chasing ? 8.4 : 2.1) + i * 1.4);
+    const hit = q.hitKick;
+    const b = q.bones;
+    if (b.spine) {
+      b.spine.rotation.x += (chasing ? -.1 : .015 * idleSway) - attackPose * .42 + hit * .18;
+      b.spine.rotation.z += idleSway * .018 + attackPose * .09;
+    }
+    if (b.midSpine) b.midSpine.rotation.x += attackPose * .16 + hit * .12;
+    if (b.head) {
+      b.head.rotation.x += .035 * Math.sin(t * 2.2 + i) + attackPose * .2 + hit * .34;
+      b.head.rotation.z += .025 * idleSway;
+    }
+    if (b.neck) b.neck.rotation.x += -attackPose * .13 + hit * .16;
+    if (b.leftArm) b.leftArm.rotation.z += -attackPose * .52 - hit * .42 + stride * .035;
+    if (b.rightArm) b.rightArm.rotation.z += attackPose * .52 + hit * .42 - stride * .035;
+    if (b.leftForeArm) b.leftForeArm.rotation.x += attackPose * .25 + hit * .24;
+    if (b.rightForeArm) b.rightForeArm.rotation.x += attackPose * .25 + hit * .24;
+    if (b.leftShoulder) b.leftShoulder.rotation.x += -attackPose * .12 + hit * .1;
+    if (b.rightShoulder) b.rightShoulder.rotation.x += -attackPose * .12 + hit * .1;
   });
   if (hp <= 0) { hp = 100; p.set(0, 1.7, 0); yaw = 0; msg = 'You forgot yourself. You wake at the start of the street.'; until = t + 5; }
   for (const q of notes) if (q.m.visible) {
@@ -1327,6 +1415,7 @@ function frame(now) {
     const b = bits[i];
     b.v.y -= 9 * dt; b.m.position.addScaledVector(b.v, dt);
     b.m.lookAt(b.m.position.x + b.v.x, b.m.position.y + b.v.y, b.m.position.z + b.v.z);
+    b.m.rotateZ((b.spin || 0) * dt);
     b.m.scale.setScalar(Math.min(1, b.l * 3));
     if ((b.l -= dt) < 0) { fx.remove(b.m); bits.splice(i, 1); }
   }
